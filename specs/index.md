@@ -30,4 +30,4 @@ description: Requirements for md-lint features and the app-wide contract. Use it
 * [CommonMark syntax](syntax-lint/requirement.md) - Parse Markdown strictly by CommonMark 0.31.2 and report constructs that CommonMark reads differently from what the writer most likely meant.
 * [Terminology consistency](word-lint/requirement.md) - Report words written in a variant spelling instead of the preferred term defined in a user dictionary.
 * [Command-line interface](cui/requirement.md) - Parse command-line arguments and provide help, version, rule listing and the switch into TUI mode.
-* [Terminal user interface](tui/requirement.md) - Interactive terminal mode for editing the configuration and the word-lint dictionary and for running lint on the edited settings.
+* [Terminal user interface](tui/requirement.md) - Interactive terminal mode for editing the configuration and the dictionary (terms and acronyms) and for running lint on the edited settings.

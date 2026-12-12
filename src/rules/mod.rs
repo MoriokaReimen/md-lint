@@ -13,9 +13,7 @@
 //!   file offsets), [`Document::prose`] (prose blocks and sentences, contract C-30 and C-31),
 //!   [`Document::headings`] and [`Document::section_body`] (contract C-32).
 
-use std::path::Path;
-
-use crate::config::{OptionSpec, RuleConfig};
+use crate::config::{Config, OptionSpec, RuleConfig};
 use crate::document::Document;
 use crate::finding::Finding;
 
@@ -52,10 +50,12 @@ pub trait Rule: Send + Sync {
     /// outside the Markdown (a dictionary file, today's date) loads it here and stores it
     /// with [`RuleConfig::set_data`], which keeps `check` pure.
     ///
-    /// `config_dir` is the directory of the configuration file (empty for the current
-    /// directory). An `Err` is printed as `md-lint: <message>` and ends the run with exit
-    /// code 2 before any file is linted.
-    fn prepare(&self, _config: &mut RuleConfig, _config_dir: &Path) -> Result<(), String> {
+    /// `all` is the whole configuration, read-only: its `dir` is the directory of the
+    /// configuration file (empty for the current directory), and its `rules` let a rule read
+    /// another rule's options (acronym-definition reads word-lint's `dictionary`). An `Err`
+    /// is printed as `md-lint: <message>` and ends the run with exit code 2 before any file
+    /// is linted.
+    fn prepare(&self, _config: &mut RuleConfig, _all: &Config) -> Result<(), String> {
         Ok(())
     }
 

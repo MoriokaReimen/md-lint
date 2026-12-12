@@ -3,7 +3,7 @@
 
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, TableLike, Value};
 
-use crate::rules::word_lint::Term;
+use crate::rules::word_lint::{Acronym, Term};
 
 /// Whether `rules.<id>.<key>` is set in the configuration (FR-18).
 pub(super) fn is_set(doc: &DocumentMut, id: &str, key: &str) -> bool {
@@ -52,47 +52,78 @@ fn put(table: &mut dyn TableLike, key: &str, value: Option<Value>) {
     table.insert(key, Item::Value(value));
 }
 
-/// Writes the two keys of a `[[terms]]` table.
-fn fill(table: &mut Table, term: &Term) {
-    table.insert("preferred", Item::Value(term.preferred.as_str().into()));
-    let variants: Array = term.variants.iter().collect();
-    table.insert("variants", Item::Value(variants.into()));
+/// A dictionary entry kind stored as an array of tables `[[<KEY>]]` (FR-23, FR-56, FR-60).
+pub(super) trait Entry {
+    /// The key of the array of tables.
+    const KEY: &'static str;
+    /// Writes the keys of one table.
+    fn fill(&self, table: &mut Table);
 }
 
-/// The `[[terms]]` tables of the dictionary, one per entry of `terms`.
-fn tables<'a>(doc: &'a mut DocumentMut, terms: &[Term]) -> Option<&'a mut ArrayOfTables> {
-    if !doc.get("terms").is_some_and(Item::is_array_of_tables) {
-        // shortcut: a missing or inline `terms = [...]` is rewritten as `[[terms]]`
-        // tables, dropping comments inside an inline array; edit it in place if needed.
-        let rebuilt = terms.iter().map(|term| {
-            let mut table = Table::new();
-            fill(&mut table, term);
-            table
-        });
-        doc.insert("terms", Item::ArrayOfTables(rebuilt.collect()));
+impl Entry for Term {
+    const KEY: &'static str = "terms";
+
+    fn fill(&self, table: &mut Table) {
+        table.insert("preferred", Item::Value(self.preferred.as_str().into()));
+        let variants: Array = self.variants.iter().collect();
+        table.insert("variants", Item::Value(variants.into()));
     }
-    doc.get_mut("terms")?.as_array_of_tables_mut()
 }
 
-/// Replaces term `index` of the dictionary with `term`, or appends `term` when `index`
-/// is `None`. `terms` is the dictionary before the edit.
-pub(super) fn put_term(doc: &mut DocumentMut, terms: &[Term], index: Option<usize>, term: &Term) {
-    let Some(tables) = tables(doc, terms) else {
+impl Entry for Acronym {
+    const KEY: &'static str = "acronyms";
+
+    fn fill(&self, table: &mut Table) {
+        table.insert("name", Item::Value(self.name.as_str().into()));
+        table.insert("expansion", Item::Value(self.expansion.as_str().into()));
+    }
+}
+
+/// A new table holding `entry`.
+fn table_of<T: Entry>(entry: &T) -> Table {
+    let mut table = Table::new();
+    entry.fill(&mut table);
+    table
+}
+
+/// The `[[<KEY>]]` tables of the dictionary, one per entry of `entries`.
+fn tables<'a, T: Entry>(doc: &'a mut DocumentMut, entries: &[T]) -> Option<&'a mut ArrayOfTables> {
+    if !doc.get(T::KEY).is_some_and(Item::is_array_of_tables) {
+        // shortcut: a missing or inline `<KEY> = [...]` is rewritten as `[[<KEY>]]`
+        // tables, dropping comments inside an inline array; edit it in place if needed.
+        let rebuilt = entries.iter().map(table_of);
+        doc.insert(T::KEY, Item::ArrayOfTables(rebuilt.collect()));
+        // FR-60: acronyms stay after the terms, so a new `terms` key goes before them.
+        if T::KEY == Term::KEY
+            && let Some(acronyms) = doc.remove(Acronym::KEY)
+        {
+            doc.insert(Acronym::KEY, acronyms);
+        }
+    }
+    doc.get_mut(T::KEY)?.as_array_of_tables_mut()
+}
+
+/// Replaces entry `index` of the dictionary with `entry`, or appends `entry` when `index`
+/// is `None`. `entries` is the list of that kind before the edit.
+pub(super) fn put_entry<T: Entry>(
+    doc: &mut DocumentMut,
+    entries: &[T],
+    index: Option<usize>,
+    entry: &T,
+) {
+    let Some(tables) = tables(doc, entries) else {
         return;
     };
     match index.and_then(|index| tables.get_mut(index)) {
-        Some(table) => fill(table, term),
-        None => {
-            let mut table = Table::new();
-            fill(&mut table, term);
-            tables.push(table);
-        }
+        Some(table) => entry.fill(table),
+        None => tables.push(table_of(entry)),
     }
 }
 
-/// Removes term `index` from the dictionary. `terms` is the dictionary before the edit.
-pub(super) fn remove_term(doc: &mut DocumentMut, terms: &[Term], index: usize) {
-    if let Some(tables) = tables(doc, terms).filter(|tables| index < tables.len()) {
+/// Removes entry `index` from the dictionary. `entries` is the list of that kind before
+/// the edit.
+pub(super) fn remove_entry<T: Entry>(doc: &mut DocumentMut, entries: &[T], index: usize) {
+    if let Some(tables) = tables(doc, entries).filter(|tables| index < tables.len()) {
         tables.remove(index);
     }
 }
@@ -100,7 +131,7 @@ pub(super) fn remove_term(doc: &mut DocumentMut, terms: &[Term], index: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::word_lint::parse_dictionary;
+    use crate::rules::word_lint::{parse_acronyms, parse_dictionary};
 
     fn term(preferred: &str, variants: &[&str]) -> Term {
         Term {
@@ -141,13 +172,13 @@ mod tests {
         let text = "# top\n[[terms]]\npreferred = \"A\" # a\nvariants = [\"a\"]\n\n[[terms]]\npreferred = \"B\"\nvariants = []\n";
         let mut doc: DocumentMut = text.parse().unwrap();
         let mut terms = parse_dictionary(text).unwrap();
-        put_term(&mut doc, &terms, Some(1), &term("B", &["b"]));
+        put_entry(&mut doc, &terms, Some(1), &term("B", &["b"]));
         terms[1] = term("B", &["b"]);
         assert_eq!(
             doc.to_string(),
             text.replace("variants = []", "variants = [\"b\"]")
         );
-        remove_term(&mut doc, &terms, 1);
+        remove_entry(&mut doc, &terms, 1);
         assert_eq!(
             doc.to_string(),
             "# top\n[[terms]]\npreferred = \"A\" # a\nvariants = [\"a\"]\n"
@@ -159,10 +190,25 @@ mod tests {
         let text = "terms = [{ preferred = \"A\", variants = [\"a\"] }]\n";
         let mut doc: DocumentMut = text.parse().unwrap();
         let terms = parse_dictionary(text).unwrap();
-        put_term(&mut doc, &terms, None, &term("B", &[]));
+        put_entry(&mut doc, &terms, None, &term("B", &[]));
         assert_eq!(
             parse_dictionary(&doc.to_string()).unwrap(),
             [term("A", &["a"]), term("B", &[])]
         );
+    }
+
+    #[test]
+    fn fr_60_a_new_terms_key_goes_before_the_acronyms() {
+        let text = "[[acronyms]]\nname = \"RAG\" # r\nexpansion = \"x\"\n";
+        let mut doc: DocumentMut = text.parse().unwrap();
+        put_entry(&mut doc, &[], None, &term("A", &[]));
+        let saved = doc.to_string();
+        assert!(
+            saved.find("[[terms]]") < saved.find("[[acronyms]]"),
+            "{saved}"
+        );
+        assert!(saved.contains("name = \"RAG\" # r"), "{saved}");
+        assert_eq!(parse_dictionary(&saved).unwrap(), [term("A", &[])]);
+        assert_eq!(parse_acronyms(&saved).unwrap().len(), 1);
     }
 }

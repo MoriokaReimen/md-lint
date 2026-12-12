@@ -23,12 +23,12 @@ const HELP: [&str; 15] = [
     "j/k Down/Up      move",
     "g/G Home/End     first/last",
     "Ctrl+D/Ctrl+U    10 rows down/up",
-    "h/l              leave/enter options",
+    "h/l              leave/enter pane",
     "Space            toggle rule",
     "s                cycle severity",
     "i/Enter          edit option",
     "x                reset option",
-    "a/e/d            add/edit/delete term",
+    "a/e/d            add/edit/delete entry",
     "r                run lint",
     "t                write todo.md",
     ":w :q :wq :q!    save/quit",
@@ -87,7 +87,7 @@ fn hint_line(app: &App) -> String {
         (Modal::Input(_) | Modal::Quit | Modal::Delete, ..) => "Enter apply  Esc cancel",
         (_, 0, None) => "j/k move  Space toggle  s severity  l/Enter options  ? help  q quit",
         (_, 0, Some(_)) => "j/k move  i/Enter edit  x reset  h/Esc back  ? help",
-        (_, 1, _) => "j/k move  a add  e edit  d delete  ? help  q quit",
+        (_, 1, _) => "j/k move  h/l box  a add  e edit  d delete  ? help  q quit",
         _ => "j/k scroll  r run  t todo.md  ? help  q quit",
     };
     text.to_string()
@@ -155,21 +155,48 @@ fn rules_tab(app: &App, frame: &mut Frame, area: Rect) {
     list(frame, right, block, lines, app.option);
 }
 
-/// The Dictionary tab: a box titled with the file, one line per term (FR-22).
+/// The Dictionary tab: the terms box titled with the file on the left (FR-22), the
+/// acronyms box on the right (FR-54); only the focused box shows its selection (FR-55).
 fn dictionary_tab(app: &App, frame: &mut Frame, area: Rect) {
-    let block = boxed(format!("Dictionary: {}", app.dictionary_shown()), true);
-    if app.terms.is_empty() {
-        return frame.render_widget(Paragraph::new("No terms.").block(block), area);
+    let [left, right] = Layout::horizontal([Constraint::Fill(1); 2]).areas(area);
+    let terms = app.terms.iter().map(|term| {
+        let variants = term.variants.join(", ");
+        Line::from(format!("{} <- {variants}", term.preferred))
+    });
+    let block = boxed(
+        format!("Dictionary: {}", app.dictionary_shown()),
+        !app.acronym_focus,
+    );
+    let selected = (!app.acronym_focus).then_some(app.term);
+    entries(frame, left, block, terms.collect(), selected, "No terms.");
+    let acronyms = app.acronyms.iter();
+    let acronyms =
+        acronyms.map(|acronym| Line::from(format!("{}  {}", acronym.name, acronym.expansion)));
+    let block = boxed("Acronyms".to_string(), app.acronym_focus);
+    let selected = app.acronym_focus.then_some(app.acronym);
+    entries(
+        frame,
+        right,
+        block,
+        acronyms.collect(),
+        selected,
+        "No acronyms.",
+    );
+}
+
+/// Draws a dictionary list, or `empty` when it has no lines (FR-22, FR-54).
+fn entries(
+    frame: &mut Frame,
+    area: Rect,
+    block: Block,
+    lines: Vec<Line>,
+    selected: Option<usize>,
+    empty: &str,
+) {
+    if lines.is_empty() {
+        return frame.render_widget(Paragraph::new(empty).block(block), area);
     }
-    let term_line = |term: &crate::rules::word_lint::Term| {
-        Line::from(format!(
-            "{} <- {}",
-            term.preferred,
-            term.variants.join(", ")
-        ))
-    };
-    let lines = app.terms.iter().map(term_line).collect();
-    list(frame, area, block, lines, Some(app.term));
+    list(frame, area, block, lines, selected);
 }
 
 /// The Lint tab: the findings box titled with the targets (FR-27), holding `Linting...`
@@ -249,17 +276,27 @@ fn summary_line(outcome: &Outcome) -> Line<'static> {
     Line::styled(summary, Style::new().bold())
 }
 
+/// The prompt of FR-25 for the selected term, or of FR-58 for the selected acronym.
+fn delete_prompt(app: &App) -> String {
+    if app.acronym_focus {
+        let name = app
+            .acronyms
+            .get(app.acronym)
+            .map(|acronym| acronym.name.as_str());
+        format!("Delete acronym '{}'? (y/n)", name.unwrap_or_default())
+    } else {
+        let preferred = app.terms.get(app.term).map(|term| term.preferred.as_str());
+        format!("Delete term '{}'? (y/n)", preferred.unwrap_or_default())
+    }
+}
+
 /// Draws the open input, prompt or help as a bordered popup in the middle of the screen
 /// (FR-49 to FR-51).
 fn popup(app: &App, frame: &mut Frame, area: Rect) {
     let (title, lines, width) = match &app.modal {
         Modal::None | Modal::Command(_) => return,
         Modal::Quit => ("Confirm", vec![QUIT_PROMPT.to_string()], 60),
-        Modal::Delete => {
-            let preferred = app.terms.get(app.term).map(|term| term.preferred.as_str());
-            let text = format!("Delete term '{}'? (y/n)", preferred.unwrap_or_default());
-            ("Confirm", vec![text], 60)
-        }
+        Modal::Delete => ("Confirm", vec![delete_prompt(app)], 60),
         // The `_` marks the cursor, which is always at the end of the text.
         Modal::Input(input) => ("Input", vec![format!("{}{}_", input.label, input.text)], 60),
         Modal::Help => ("Keys", HELP.map(String::from).to_vec(), 40),

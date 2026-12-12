@@ -1,13 +1,12 @@
 //! Rule `freshness` (spec: `specs/freshness/requirement.md`).
 
-use std::path::Path;
 use std::sync::LazyLock;
 
 use chrono::NaiveDate;
 use regex::{Captures, Regex};
 
 use super::Rule;
-use crate::config::{OptionKind, OptionSpec, RuleConfig};
+use crate::config::{Config, OptionKind, OptionSpec, RuleConfig};
 use crate::document::{Document, Frontmatter, FrontmatterKind};
 use crate::finding::{Finding, Severity};
 
@@ -50,7 +49,7 @@ impl Rule for Freshness {
         }]
     }
 
-    fn prepare(&self, config: &mut RuleConfig, _config_dir: &Path) -> Result<(), String> {
+    fn prepare(&self, config: &mut RuleConfig, _all: &Config) -> Result<(), String> {
         let env = std::env::var("MD_LINT_TODAY").ok();
         config.set_data(resolve_today(
             env.as_deref(),

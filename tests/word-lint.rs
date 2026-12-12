@@ -166,3 +166,64 @@ fn ac_10_duplicate_term_is_a_runtime_error() {
         err("md-lint: dict.toml: invalid dictionary: duplicate term 'サーバ'\n")
     );
 }
+
+#[test]
+fn ac_11_acronyms_are_allowed_and_not_reported() {
+    let sandbox = sandbox(
+        "word_lint_ac_11",
+        "[[terms]]\npreferred = \"サーバー\"\nvariants = [\"サーバ\"]\n[[acronyms]]\nname = \"RAG\"\nexpansion = \"検索拡張生成\"\n",
+        "サーバでRAGを使う。\n",
+    );
+    assert_eq!(
+        sandbox.run(&ARGS),
+        out(
+            "a.md:1:1: warning: 'サーバ' should be 'サーバー' [word-lint]\n",
+            0
+        )
+    );
+}
+
+#[test]
+fn ac_12_acronym_without_expansion_is_invalid() {
+    let sandbox = sandbox("word_lint_ac_12", "[[acronyms]]\nname = \"RAG\"\n", "x\n");
+    assert_invalid_dictionary(&sandbox.run(&ARGS));
+}
+
+#[test]
+fn ac_13_name_that_is_not_an_acronym_is_invalid() {
+    let sandbox = sandbox(
+        "word_lint_ac_13",
+        "[[acronyms]]\nname = \"R\"\nexpansion = \"x\"\n",
+        "x\n",
+    );
+    assert_eq!(
+        sandbox.run(&ARGS),
+        err("md-lint: dict.toml: invalid dictionary: invalid acronym 'R'\n")
+    );
+}
+
+#[test]
+fn ac_14_blank_expansion_is_invalid() {
+    let sandbox = sandbox(
+        "word_lint_ac_14",
+        "[[acronyms]]\nname = \"RAG\"\nexpansion = \" \"\n",
+        "x\n",
+    );
+    assert_eq!(
+        sandbox.run(&ARGS),
+        err("md-lint: dict.toml: invalid dictionary: empty expansion for 'RAG'\n")
+    );
+}
+
+#[test]
+fn ac_15_duplicate_acronym_is_invalid() {
+    let sandbox = sandbox(
+        "word_lint_ac_15",
+        "[[acronyms]]\nname = \"RAG\"\nexpansion = \"a\"\n[[acronyms]]\nname = \"RAG\"\nexpansion = \"b\"\n",
+        "x\n",
+    );
+    assert_eq!(
+        sandbox.run(&ARGS),
+        err("md-lint: dict.toml: invalid dictionary: duplicate acronym 'RAG'\n")
+    );
+}
