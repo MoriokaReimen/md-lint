@@ -3,13 +3,13 @@ type: Requirement
 title: Terminal user interface
 description: Interactive terminal mode for editing the configuration and the word-lint dictionary and for running lint on the edited settings.
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: "2026-12-12T12:21:19Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-13T09:00:00Z" }
 ---
 
 # Terminal user interface
 
 ## Summary
-`md-lint --tui [--config <FILE>] [PATH]...` opens a full-screen terminal UI built with `ratatui` and `crossterm`. It has three tabs: Rules (edit the configuration), Dictionary (edit the `word-lint` dictionary) and Lint (run lint with the settings being edited and look at the findings). Files change only when the user saves.
+`md-lint --tui [--config <FILE>] [PATH]...` opens a full-screen terminal UI built with `ratatui` and `crossterm`. It has three tabs: Rules (edit the configuration), Dictionary (edit the `word-lint` dictionary) and Lint (run lint with the settings being edited and look at the findings). Files change only when the user saves. Lists and commands follow vim key bindings, panes are bordered and colored, and inputs and prompts open as popups.
 
 Overrides contract C-8: in TUI mode PATH is optional and defaults to `.`.
 
@@ -26,11 +26,11 @@ Overrides contract C-8: in TUI mode PATH is optional and defaults to `.`.
 - FR-8: After the user quits, md-lint exits with code 0.
 
 ### Layout and global keys
-- FR-9: The first screen line is the tab bar `[1] Rules  [2] Dictionary  [3] Lint`; the last screen line is the status line. The title of the tab bar ends with ` *` while there are unsaved changes.
+- FR-9: The first screen line is the tab bar `[1] Rules  [2] Dictionary  [3] Lint`; the second-to-last line is the key-hint line (FR-46); the last screen line is the status line. The title of the tab bar ends with ` *` while there are unsaved changes. The label of the selected tab is drawn bold and reversed.
 - FR-10: When the terminal is smaller than 80 columns or 24 rows, the screen shows only `Terminal too small: need at least 80x24` until it is resized.
 - FR-11: When no text input or prompt is open: `1`, `2` and `3` switch to the Rules, Dictionary and Lint tab; `Tab` and `Shift+Tab` switch to the next and previous tab; `q` quits.
 - FR-12: `Ctrl+S` saves; `Ctrl+C` quits. Both work in every state except while a prompt from FR-14 is open.
-- FR-13: `Esc` closes an open text input or prompt without changing anything.
+- FR-13: `Esc` closes an open text input, prompt or popup without changing anything.
 - FR-14: Quitting with unsaved changes opens the prompt `Unsaved changes. Save before quitting? (y/n/Esc)`. `y` saves and quits, or stays when the save fails; `n` quits without saving; `Esc` closes the prompt.
 
 ### Rules tab
@@ -43,14 +43,14 @@ Overrides contract C-8: in TUI mode PATH is optional and defaults to `.`.
 - FR-21: Text that is not a valid value of the option's type keeps the input open and shows `invalid value for <name>: expected <type>` in the status line, where `<type>` is `integer`, `float`, `boolean`, `string`, `array of strings` or `table of strings`.
 
 ### Dictionary tab
-- FR-22: The first line of the tab is `Dictionary: <path>`. Below it each term is listed as `<preferred> <- <variant>, <variant>, ...` in dictionary order; an empty dictionary shows `No terms.` `Up` and `Down` select a term.
+- FR-22: The tab is a bordered box titled `Dictionary: <path>`. Inside it each term is listed as `<preferred> <- <variant>, <variant>, ...` in dictionary order; an empty dictionary shows `No terms.` `Up` and `Down` select a term.
 - FR-23: `a` adds a term: it opens the input `Preferred: `, then the input `Variants (comma-separated): `. Variants are split at `,` and `、`, trimmed, and empty parts are dropped. The new term is appended.
 - FR-24: `e` edits the selected term with the same two inputs, filled with its current values.
 - FR-25: `d` opens the prompt `Delete term '<preferred>'? (y/n)`; `y` deletes the term, `n` or `Esc` keeps it.
 - FR-26: An empty preferred term is refused with `preferred term cannot be empty` in the status line. A string that would appear twice in the dictionary is refused with `duplicate term '<string>'`. A refused input stays open.
 
 ### Lint tab
-- FR-27: The first line of the tab is `Targets: <paths>`, the targets of FR-1 separated by spaces.
+- FR-27: The findings are in a bordered box titled `Targets: <paths>`, the targets of FR-1 separated by spaces.
 - FR-28: `r` runs lint on the targets with the configuration and dictionary as currently edited, saved or not, following contract C-34 to C-38. While it runs the tab shows `Linting...` and keys keep working.
 - FR-29: After a run the tab lists one finding per line in contract C-13 format and C-17 order, followed by the summary line `<e> errors, <w> warnings in <f> files`, where `<f>` is the number of files linted. A run without findings shows `No findings.` above the summary. `Up` and `Down` scroll the list.
 - FR-30: A runtime error of a run (contract C-22, C-23) is shown in the status line with the same text as on stderr.
@@ -61,6 +61,51 @@ Overrides contract C-8: in TUI mode PATH is optional and defaults to `.`.
 - FR-33: When `md-lint.dict.toml` is used because `dictionary` was unset (FR-5) and the dictionary is saved, the configuration gets `dictionary = "md-lint.dict.toml"` in `[rules.word-lint]`.
 - FR-34: Saving keeps comments, key order and every key the user did not change. An edited setting equal to its default is removed, and a `[rules.<rule-id>]` table left empty is removed.
 - FR-35: When a file cannot be written, the status line shows `cannot save <file>: <reason>` and the changes stay unsaved.
+
+### Vim key bindings
+These keys work when no text input, prompt or popup is open, in addition to the keys above.
+- FR-36: `j` and `k` act as `Down` and `Up` in every list: rules, options, terms and findings.
+- FR-37: `g` and `Home` select the first row of the focused list; `G` and `End` select the last row. In the Lint tab they scroll to the first and last finding.
+- FR-38: `Ctrl+D` and `Ctrl+U` move the selection of the focused list 10 rows down and up, stopping at the first and last row.
+- FR-39: In the Rules tab, `l` acts as `Enter` in the left pane and `h` acts as `Esc` in the right pane.
+- FR-40: `i` on an option acts as `Enter` (FR-20).
+- FR-41: `:` opens the command input `:` on the key-hint line. `Enter` runs the typed command and closes the input; `Esc` closes it without running anything.
+- FR-42: The commands are `w` (save, FR-32), `q` (quit), `q!` (quit without saving), and `wq` or `x` (save, then quit; stay when the save fails).
+- FR-43: `q` with unsaved changes does not quit and shows `unsaved changes (add ! to override)` in the status line.
+- FR-44: Any other command shows `not a command: <text>` in the status line, where `<text>` is the typed text without `:`.
+
+### Look
+- FR-45: Each pane is a bordered box. In the Rules tab the left box is titled `Rules` and the right box `Options: <rule-id>`. The border of the pane that has the selection is cyan; other borders use the default color.
+- FR-46: The key-hint line shows the main keys of the current state:
+  - Rules tab, left pane: `j/k move  Space toggle  s severity  l/Enter options  ? help  q quit`
+  - Rules tab, right pane: `j/k move  i/Enter edit  x reset  h/Esc back  ? help`
+  - Dictionary tab: `j/k move  a add  e edit  d delete  ? help  q quit`
+  - Lint tab: `j/k scroll  r run  t todo.md  ? help  q quit`
+  - A text input or prompt is open: `Enter apply  Esc cancel`
+- FR-47: In the rule list, `[x]` is green and `[ ]` is dark gray; the severity `error` is red and `warning` is yellow. The selected row of every list is drawn reversed.
+- FR-48: In the Lint tab, a finding line is red when its severity is `error` and yellow when it is `warning`. The summary line is bold.
+- FR-49: A text input (FR-20, FR-23, FR-24) opens as a bordered popup titled `Input` in the middle of the screen, showing `<label><text>_`.
+- FR-50: A prompt (FR-14, FR-25) opens as a bordered popup titled `Confirm` in the middle of the screen, showing the prompt text.
+- FR-51: `?` opens a bordered popup titled `Keys` in the middle of the screen with these lines:
+  ```
+  1/2/3 Tab S-Tab  switch tab
+  j/k Down/Up      move
+  g/G Home/End     first/last
+  Ctrl+D/Ctrl+U    10 rows down/up
+  h/l              leave/enter options
+  Space            toggle rule
+  s                cycle severity
+  i/Enter          edit option
+  x                reset option
+  a/e/d            add/edit/delete term
+  r                run lint
+  t                write todo.md
+  :w :q :wq :q!    save/quit
+  Ctrl+S/Ctrl+C    save/quit
+  ?                this help
+  ```
+- FR-52: While the `Keys` popup is open, `?`, `q` and `Esc` close it, `Ctrl+S` and `Ctrl+C` work as in FR-12, and every other key is ignored.
+- FR-53: After a run with findings, the Lint tab shows a bordered box titled `Findings per rule` below the findings box: a horizontal bar chart with one bar per rule that has findings, labeled with the rule id and its count, ordered by count descending and then by rule id byte-wise, at most 5 bars. A run without findings shows no chart.
 
 ## Acceptance Criteria
 The TUI is tested with its state driven by key events and rendered to a `ratatui` `TestBackend` of 80×24 cells in a temporary directory. "Screen shows X" means some screen line contains X.
@@ -87,8 +132,22 @@ The TUI is tested with its state driven by key events and rendered to a `ratatui
 - AC-21 (FR-7, FR-8): When the TUI runs in a real terminal (manual check) and the user presses `q` with no unsaved changes, then the shell prompt returns on the normal screen with echo enabled and exit code is 0.
 - AC-22 (FR-11, FR-12, FR-13): Given no `md-lint.toml`, when `2` is pressed, then the Dictionary tab is shown; after `Tab`, the Lint tab; after `Shift+Tab`, the Dictionary tab; after `a`, typing `1` and `Esc`, the Dictionary tab is still shown with `No terms.` and no input open; after `Ctrl+C`, the TUI exits.
 
+- AC-23 (FR-36, FR-37, FR-38): Given no `md-lint.toml`, when the TUI starts and `j` is pressed, then the selected row is `[x] code-table-integrity  default`; after `k`, `[x] acronym-definition  default`; after `G`, `[x] word-lint  default`; after `g`, `[x] acronym-definition  default`; after `Ctrl+D`, `[x] paragraph-nesting  default`; after `Ctrl+U`, `[x] acronym-definition  default`.
+- AC-24 (FR-39, FR-40, FR-45): Given no `md-lint.toml`, when `section-size` is selected and `l` is pressed, then the box `Options: section-size` has a cyan border and the box `Rules` does not; after `i`, the `Input` popup shows `max_tokens = 1000_`; after `Esc`, `h`, the box `Rules` has a cyan border.
+- AC-25 (FR-41, FR-42): Given no `md-lint.toml`, when `Space`, `:`, typing `w`, `Enter` are sent, then the key-hint line showed `:w_` before `Enter`, `md-lint.toml` is `"[rules.acronym-definition]\nenabled = false\n"` and the status line shows `saved md-lint.toml`; after `:`, typing `q`, `Enter`, the TUI exits.
+- AC-26 (FR-42, FR-43): Given no `md-lint.toml`, when `Space`, `:`, typing `q`, `Enter` are sent, then the status line shows `unsaved changes (add ! to override)` and the TUI is still running; after `:`, typing `q!`, `Enter`, the TUI exits and `md-lint.toml` does not exist.
+- AC-27 (FR-42): Given no `md-lint.toml`, when `Space`, `:`, typing `wq`, `Enter` are sent, then the TUI exits and `md-lint.toml` is `"[rules.acronym-definition]\nenabled = false\n"`. Given `md-lint.toml` is a directory, the same keys leave the TUI running with the status line starting with `cannot save md-lint.toml: `.
+- AC-28 (FR-44): When `:`, typing `foo`, `Enter` are sent, then the status line shows `not a command: foo` and no input is open.
+- AC-29 (FR-46): Given no `md-lint.toml`, when the TUI starts, then the second-to-last screen line contains `j/k move  Space toggle  s severity  l/Enter options  ? help  q quit`; after `2`, `j/k move  a add  e edit  d delete  ? help  q quit`; after `3`, `j/k scroll  r run  t todo.md  ? help  q quit`; after `2`, `a`, `Enter apply  Esc cancel`.
+- AC-30 (FR-47, FR-9): Given `md-lint.toml` = `"[rules.code-table-integrity]\nenabled = false\nseverity = \"warning\"\n[rules.acronym-definition]\nseverity = \"error\"\n"`, when the TUI renders, then the cells of `[x]` on the `acronym-definition` row are green, the cells of `error` on that row are red, the cells of `[ ]` on the `code-table-integrity` row are dark gray, the cells of `warning` on that row are yellow, and the cells of `[1] Rules` in the tab bar are bold and reversed.
+- AC-31 (FR-48, FR-53): Given `a.md` = `"# A\n### B\n"` and no `md-lint.toml`, when `md-lint --tui a.md` starts and `3`, `r` are sent and the run finishes, then the cells of the line `a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]` are red, the screen shows `Findings per rule`, and a screen line below it contains `heading-hierarchy` and `1`. Given `b.md` = `"Text.\n"` as the only target, the run shows `No findings.` and no screen line contains `Findings per rule`.
+- AC-32 (FR-49, FR-50): Given no `md-lint.toml`, when `2`, `a` are sent, then the screen shows `Input` and `Preferred: _` on a line that does not start at column 0; after `Esc`, `Space` in the Rules tab after `1`, `q`, the screen shows `Confirm` and `Unsaved changes. Save before quitting? (y/n/Esc)`.
+- AC-33 (FR-51, FR-52): Given no `md-lint.toml`, when `?` is pressed, then the screen shows `Keys` and `:w :q :wq :q!    save/quit`; after `Space`, the first rule is still `[x] acronym-definition  default` and `Keys` is still shown; after `Esc`, no screen line contains `this help`.
+
 ## Out of Scope
 - Mouse support and custom key bindings.
+- Vim counts (`5j`), operators (`dd`), visual mode, `/` search and command history.
+- Colors or themes chosen by the user.
 - Editing Markdown files or jumping from a finding to an editor.
 - Repairing an invalid configuration or dictionary inside the TUI.
 - Changing the lint targets inside the TUI.

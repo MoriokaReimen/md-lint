@@ -1,18 +1,43 @@
-//! Drawing of the TUI (spec `tui` FR-9, FR-10, FR-15, FR-18, FR-22, FR-27, FR-29).
+//! Drawing of the TUI (spec `tui` FR-9, FR-10, FR-15, FR-18, FR-22, FR-27, FR-29,
+//! FR-45 to FR-53).
+
+use std::collections::BTreeMap;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::Modifier;
+use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{List, ListState, Paragraph};
+use ratatui::widgets::{Bar, BarChart, Block, Clear, List, ListState, Paragraph};
 
 use super::{App, Modal, QUIT_PROMPT, edit};
-use crate::finding::Severity;
+use crate::finding::{Finding, Severity};
 use crate::rules;
 use crate::runner::Outcome;
 
 /// The labels of the tab bar (FR-9), joined by two spaces.
 const TABS: [&str; 3] = ["[1] Rules", "[2] Dictionary", "[3] Lint"];
+
+/// The lines of the `Keys` popup (FR-51).
+const HELP: [&str; 15] = [
+    "1/2/3 Tab S-Tab  switch tab",
+    "j/k Down/Up      move",
+    "g/G Home/End     first/last",
+    "Ctrl+D/Ctrl+U    10 rows down/up",
+    "h/l              leave/enter options",
+    "Space            toggle rule",
+    "s                cycle severity",
+    "i/Enter          edit option",
+    "x                reset option",
+    "a/e/d            add/edit/delete term",
+    "r                run lint",
+    "t                write todo.md",
+    ":w :q :wq :q!    save/quit",
+    "Ctrl+S/Ctrl+C    save/quit",
+    "?                this help",
+];
+
+/// The most bars in the `Findings per rule` chart (FR-53).
+const MAX_BARS: usize = 5;
 
 /// Draws the whole screen; see [`App::draw`].
 pub(super) fn draw(app: &App, frame: &mut Frame) {
@@ -22,25 +47,26 @@ pub(super) fn draw(app: &App, frame: &mut Frame) {
         return frame.render_widget(Paragraph::new(message), area);
     }
     let line = Constraint::Length(1);
-    let [bar, body, prompt, status] =
+    let [bar, body, hint, status] =
         Layout::vertical([line, Constraint::Min(0), line, line]).areas(area);
     frame.render_widget(tab_bar(app), bar);
     match app.tab {
         0 => rules_tab(app, frame, body),
         1 => dictionary_tab(app, frame, body),
-        _ => frame.render_widget(Paragraph::new(lint_tab(app, body.height)), body),
+        _ => lint_tab(app, frame, body),
     }
-    modal(app, frame, prompt);
+    frame.render_widget(Paragraph::new(hint_line(app)), hint);
     frame.render_widget(Paragraph::new(app.status.as_str()), status);
+    popup(app, frame, area);
 }
 
-/// The tab bar with the selected tab highlighted and ` *` at its end while there are
-/// unsaved changes (FR-9).
+/// The tab bar with the selected tab bold and reversed and ` *` at its end while there
+/// are unsaved changes (FR-9).
 fn tab_bar(app: &App) -> Line<'static> {
     let mut spans = Vec::new();
     for (index, label) in TABS.into_iter().enumerate() {
         let style = if index == app.tab {
-            Modifier::REVERSED
+            Modifier::BOLD | Modifier::REVERSED
         } else {
             Modifier::empty()
         };
@@ -54,106 +80,196 @@ fn tab_bar(app: &App) -> Line<'static> {
     Line::from(spans)
 }
 
-/// Draws a list with `selected` marked by `> ` and kept in view.
-fn list(frame: &mut Frame, area: Rect, items: Vec<String>, selected: Option<usize>) {
+/// The key-hint line (FR-46), or the open command input (FR-41).
+fn hint_line(app: &App) -> String {
+    let text = match (&app.modal, app.tab, app.option) {
+        (Modal::Command(text), ..) => return format!(":{text}_"),
+        (Modal::Input(_) | Modal::Quit | Modal::Delete, ..) => "Enter apply  Esc cancel",
+        (_, 0, None) => "j/k move  Space toggle  s severity  l/Enter options  ? help  q quit",
+        (_, 0, Some(_)) => "j/k move  i/Enter edit  x reset  h/Esc back  ? help",
+        (_, 1, _) => "j/k move  a add  e edit  d delete  ? help  q quit",
+        _ => "j/k scroll  r run  t todo.md  ? help  q quit",
+    };
+    text.to_string()
+}
+
+/// A bordered box titled `title`; its border is cyan when it has the selection (FR-45).
+fn boxed(title: String, focused: bool) -> Block<'static> {
+    let block = Block::bordered().title(title);
+    if focused {
+        block.border_style(Color::Cyan)
+    } else {
+        block
+    }
+}
+
+/// Draws a list in `block` with `selected` marked by `> `, reversed and kept in view.
+fn list(frame: &mut Frame, area: Rect, block: Block, items: Vec<Line>, selected: Option<usize>) {
     let list = List::new(items)
+        .block(block)
         .highlight_symbol("> ")
         .highlight_style(Modifier::REVERSED);
     let mut state = ListState::default().with_selected(selected);
     frame.render_stateful_widget(list, area, &mut state);
 }
 
+/// One row of the rule list with its colors (FR-15, FR-47).
+fn rule_line(app: &App, rule: &dyn rules::Rule) -> Line<'static> {
+    let config = app.config.rules.get(rule.id());
+    let mark = if config.is_some_and(|config| config.enabled) {
+        "[x]".green()
+    } else {
+        "[ ]".dark_gray()
+    };
+    let severity = match config.and_then(|config| config.severity) {
+        Some(Severity::Error) => "error".red(),
+        Some(Severity::Warning) => "warning".yellow(),
+        None => "default".into(),
+    };
+    Line::from(vec![mark, format!(" {}  ", rule.id()).into(), severity])
+}
+
 /// The Rules tab: the rule list on the left (FR-15), the options of the selected rule
-/// on the right (FR-18).
+/// on the right (FR-18), each in a box (FR-45).
 fn rules_tab(app: &App, frame: &mut Frame, area: Rect) {
     let [left, right] =
         Layout::horizontal([Constraint::Length(42), Constraint::Min(0)]).areas(area);
-    let rule_line = |rule: &&dyn rules::Rule| {
-        let config = app.config.rules.get(rule.id());
-        let mark = if config.is_some_and(|config| config.enabled) {
-            'x'
-        } else {
-            ' '
-        };
-        let severity = config.and_then(|config| config.severity);
-        let severity = severity.map_or("default", Severity::as_str);
-        format!("[{mark}] {}  {severity}", rule.id())
-    };
-    let lines = rules::all().iter().map(rule_line).collect();
-    list(frame, left, lines, Some(app.rule));
+    let lines = rules::all().iter().map(|rule| rule_line(app, *rule));
+    let block = boxed("Rules".to_string(), app.option.is_none());
+    list(frame, left, block, lines.collect(), Some(app.rule));
     let rule = app.selected_rule();
+    let block = boxed(format!("Options: {}", rule.id()), app.option.is_some());
     if rule.options().is_empty() {
-        return frame.render_widget(Paragraph::new("No options."), right);
+        return frame.render_widget(Paragraph::new("No options.").block(block), right);
     }
     let option_line = |spec: &crate::config::OptionSpec| {
         let set = edit::is_set(&app.doc, rule.id(), spec.name);
         let mark = if set { "" } else { "  (default)" };
-        format!("{} = {}{mark}", spec.name, app.option_value(spec.name))
+        Line::from(format!(
+            "{} = {}{mark}",
+            spec.name,
+            app.option_value(spec.name)
+        ))
     };
     let lines = rule.options().iter().map(option_line).collect();
-    list(frame, right, lines, app.option);
+    list(frame, right, block, lines, app.option);
 }
 
-/// The Dictionary tab: the file, then one line per term (FR-22).
+/// The Dictionary tab: a box titled with the file, one line per term (FR-22).
 fn dictionary_tab(app: &App, frame: &mut Frame, area: Rect) {
-    let [head, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
-    let title = format!("Dictionary: {}", app.dictionary_shown());
-    frame.render_widget(Paragraph::new(title), head);
+    let block = boxed(format!("Dictionary: {}", app.dictionary_shown()), true);
     if app.terms.is_empty() {
-        return frame.render_widget(Paragraph::new("No terms."), body);
+        return frame.render_widget(Paragraph::new("No terms.").block(block), area);
     }
     let term_line = |term: &crate::rules::word_lint::Term| {
-        format!("{} <- {}", term.preferred, term.variants.join(", "))
+        Line::from(format!(
+            "{} <- {}",
+            term.preferred,
+            term.variants.join(", ")
+        ))
     };
     let lines = app.terms.iter().map(term_line).collect();
-    list(frame, body, lines, Some(app.term));
+    list(frame, area, block, lines, Some(app.term));
 }
 
-/// The text of the Lint tab for a body of `height` rows: the targets (FR-27), then
-/// `Linting...` (FR-28) or the scrolled findings and the summary (FR-29).
-fn lint_tab(app: &App, height: u16) -> String {
-    let mut lines = vec![format!("Targets: {}", app.targets.join(" "))];
-    if app.run.is_some() {
-        lines.push("Linting...".to_string());
-    } else if let Some(outcome) = &app.outcome {
-        // Two rows are taken by the targets and the summary.
-        let room = usize::from(height.saturating_sub(2));
-        lines.extend(result_lines(outcome, app.scroll, room));
+/// The Lint tab: the findings box titled with the targets (FR-27), holding `Linting...`
+/// (FR-28) or the scrolled findings (FR-29), then the summary line below the box, so it
+/// does not end with a border, and the chart (FR-53).
+fn lint_tab(app: &App, frame: &mut Frame, area: Rect) {
+    let block = boxed(format!("Targets: {}", app.targets.join(" ")), true);
+    let outcome = app.outcome.as_ref().filter(|_| app.run.is_none());
+    let bars = outcome.map(chart_bars).unwrap_or_default();
+    let chart_height = if bars.is_empty() { 0 } else { bars.len() + 2 };
+    let [findings, summary, chart] = Layout::vertical([
+        Constraint::Min(0),
+        Constraint::Length(u16::from(outcome.is_some())),
+        Constraint::Length(chart_height as u16),
+    ])
+    .areas(area);
+    let lines = match outcome {
+        _ if app.run.is_some() => vec![Line::from("Linting...")],
+        // Two rows are taken by the borders.
+        Some(outcome) => result_lines(outcome, app.scroll, findings.height.saturating_sub(2)),
+        None => Vec::new(),
+    };
+    frame.render_widget(Paragraph::new(lines).block(block), findings);
+    if let Some(outcome) = outcome {
+        frame.render_widget(summary_line(outcome), summary);
     }
-    lines.join("\n")
+    if !bars.is_empty() {
+        let block = boxed("Findings per rule".to_string(), false);
+        let widget = BarChart::horizontal(bars).bar_gap(0).block(block);
+        frame.render_widget(widget, chart);
+    }
 }
 
-/// At most `room` findings from `scroll` on, or `No findings.`, then the summary line.
-fn result_lines(outcome: &Outcome, scroll: usize, room: usize) -> Vec<String> {
-    let findings = outcome.findings.iter().skip(scroll).take(room);
-    let mut lines: Vec<_> = findings.map(ToString::to_string).collect();
+/// The bars of FR-53: findings per rule, most first, then by rule id, at most 5.
+fn chart_bars(outcome: &Outcome) -> Vec<Bar<'static>> {
+    let mut counts: BTreeMap<&str, u64> = BTreeMap::new();
+    for finding in &outcome.findings {
+        *counts.entry(finding.rule).or_default() += 1;
+    }
+    let mut counts: Vec<_> = counts.into_iter().collect();
+    // Stable sort: equal counts keep the byte-wise rule order of the map.
+    counts.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+    let bar = |(rule, count): (&str, u64)| Bar::with_label(rule.to_string(), count);
+    counts.into_iter().take(MAX_BARS).map(bar).collect()
+}
+
+/// A finding line, red for errors and yellow for warnings (FR-48).
+fn finding_line(finding: &Finding) -> Line<'static> {
+    let color = match finding.severity {
+        Severity::Error => Color::Red,
+        Severity::Warning => Color::Yellow,
+    };
+    Line::styled(finding.to_string(), color)
+}
+
+/// At most `room` findings from `scroll` on, or `No findings.` (FR-29).
+fn result_lines(outcome: &Outcome, scroll: usize, room: u16) -> Vec<Line<'static>> {
     if outcome.findings.is_empty() {
-        lines.push("No findings.".to_string());
+        return vec![Line::from("No findings.")];
     }
+    let findings = outcome.findings.iter().skip(scroll).take(usize::from(room));
+    findings.map(finding_line).collect()
+}
+
+/// The bold summary line of a run (FR-29, FR-48).
+fn summary_line(outcome: &Outcome) -> Line<'static> {
     let count = |severity| {
-        let of = |finding: &&crate::finding::Finding| finding.severity == severity;
+        let of = |finding: &&Finding| finding.severity == severity;
         outcome.findings.iter().filter(of).count()
     };
-    lines.push(format!(
+    let summary = format!(
         "{} errors, {} warnings in {} files",
         count(Severity::Error),
         count(Severity::Warning),
         outcome.files
-    ));
-    lines
+    );
+    Line::styled(summary, Style::new().bold())
 }
 
-/// Draws the open prompt or text input on the line above the status line.
-fn modal(app: &App, frame: &mut Frame, area: Rect) {
-    let text = match &app.modal {
-        Modal::None => return,
-        Modal::Quit => QUIT_PROMPT.to_string(),
+/// Draws the open input, prompt or help as a bordered popup in the middle of the screen
+/// (FR-49 to FR-51).
+fn popup(app: &App, frame: &mut Frame, area: Rect) {
+    let (title, lines, width) = match &app.modal {
+        Modal::None | Modal::Command(_) => return,
+        Modal::Quit => ("Confirm", vec![QUIT_PROMPT.to_string()], 60),
         Modal::Delete => {
             let preferred = app.terms.get(app.term).map(|term| term.preferred.as_str());
-            format!("Delete term '{}'? (y/n)", preferred.unwrap_or_default())
+            let text = format!("Delete term '{}'? (y/n)", preferred.unwrap_or_default());
+            ("Confirm", vec![text], 60)
         }
         // The `_` marks the cursor, which is always at the end of the text.
-        Modal::Input(input) => format!("{}{}_", input.label, input.text),
+        Modal::Input(input) => ("Input", vec![format!("{}{}_", input.label, input.text)], 60),
+        Modal::Help => ("Keys", HELP.map(String::from).to_vec(), 40),
     };
-    frame.render_widget(Paragraph::new(text), area);
+    let height = lines.len() as u16 + 2;
+    let area = area.centered(Constraint::Length(width), Constraint::Length(height));
+    let lines: Vec<Line> = lines.into_iter().map(Line::from).collect();
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(lines).block(Block::bordered().title(title)),
+        area,
+    );
 }

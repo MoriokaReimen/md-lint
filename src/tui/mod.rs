@@ -65,6 +65,10 @@ enum Modal {
     Delete,
     /// A text input.
     Input(Input),
+    /// The command input of FR-41 with the text typed after `:`.
+    Command(String),
+    /// The `Keys` popup of FR-51.
+    Help,
 }
 
 /// The whole state of the TUI: the configuration and dictionary being edited, the selected
@@ -120,12 +124,16 @@ fn write(path: &Path, shown: &str, text: &str) -> Result<(), String> {
         .map_err(|error| format!("cannot save {shown}: {}", io_reason(&error)))
 }
 
-/// The row after (`down`) or before `index` in a list of `len` rows.
-fn step(index: usize, len: usize, down: bool) -> usize {
-    if down {
-        (index + 1).min(len.saturating_sub(1))
-    } else {
-        index.saturating_sub(1)
+/// The row that a move key selects from `index` in a list of `len` rows (FR-36, FR-37),
+/// or `None` when `code` is not a move key.
+fn motion(index: usize, len: usize, code: KeyCode) -> Option<usize> {
+    let last = len.saturating_sub(1);
+    match code {
+        KeyCode::Down | KeyCode::Char('j') => Some((index + 1).min(last)),
+        KeyCode::Up | KeyCode::Char('k') => Some(index.saturating_sub(1)),
+        KeyCode::Home | KeyCode::Char('g') => Some(0),
+        KeyCode::End | KeyCode::Char('G') => Some(last),
+        _ => None,
     }
 }
 
@@ -209,7 +217,7 @@ impl App {
 
     /// The rule selected in the Rules tab.
     fn selected_rule(&self) -> &'static dyn Rule {
-        // `rule` only moves through `step`, which keeps it below the number of rules.
+        // `rule` only moves through `motion` and `page`, which keeps it below the number of rules.
         rules::all()[self.rule]
     }
 
@@ -235,7 +243,7 @@ impl App {
         }
     }
 
-    /// Applies one key press to the state (FR-11 to FR-31). `r` in the Lint tab spawns the
+    /// Applies one key press to the state (FR-11 to FR-31, FR-36 to FR-44, FR-52). `r` in the Lint tab spawns the
     /// lint run on the current tokio runtime (FR-28); [`App::poll`] picks up its result.
     ///
     /// # Panics
@@ -252,18 +260,86 @@ impl App {
             }
             Modal::Delete => self.delete_prompt_key(key.code),
             Modal::Input(input) => self.modal = self.input_key(input, key.code),
+            Modal::Command(text) => self.command_key(text, key.code),
+            // FR-52: `?`, `q` and `Esc` close the popup; every other key is ignored.
+            Modal::Help => {
+                if !matches!(key.code, KeyCode::Char('?' | 'q') | KeyCode::Esc) {
+                    self.modal = Modal::Help;
+                }
+            }
             Modal::None => self.normal_key(key.code),
         }
     }
 
-    /// `Ctrl+S` and `Ctrl+C` (FR-12).
+    /// `Ctrl+S` and `Ctrl+C` (FR-12); `Ctrl+D` and `Ctrl+U` when nothing is open (FR-38).
     fn control_key(&mut self, code: KeyCode) {
+        let free = matches!(self.modal, Modal::None);
         match code {
             KeyCode::Char('s') => {
                 self.save();
             }
             KeyCode::Char('c') => self.request_quit(),
+            KeyCode::Char('d') if free => self.page(true),
+            KeyCode::Char('u') if free => self.page(false),
             _ => {}
+        }
+    }
+
+    /// The selected row of the focused list and the number of its rows: the options in
+    /// the right pane, else the rules, terms or findings of the tab.
+    fn focus(&mut self) -> (&mut usize, usize) {
+        let options = rules::all()[self.rule].options().len();
+        let findings = self.outcome.as_ref().map_or(0, |run| run.findings.len());
+        match (self.tab, self.option.as_mut()) {
+            (0, Some(option)) => (option, options),
+            (0, None) => (&mut self.rule, rules::all().len()),
+            (1, _) => (&mut self.term, self.terms.len()),
+            _ => (&mut self.scroll, findings),
+        }
+    }
+
+    /// Applies a move key to the focused list; false when `code` is not one (FR-36, FR-37).
+    fn move_key(&mut self, code: KeyCode) -> bool {
+        let (index, len) = self.focus();
+        let next = motion(*index, len, code);
+        *index = next.unwrap_or(*index);
+        next.is_some()
+    }
+
+    /// Moves the focused list 10 rows down or up, stopping at its ends (FR-38).
+    fn page(&mut self, down: bool) {
+        let (index, len) = self.focus();
+        *index = if down {
+            (*index + 10).min(len.saturating_sub(1))
+        } else {
+            index.saturating_sub(10)
+        };
+    }
+
+    /// A key while the command input is open (FR-41).
+    fn command_key(&mut self, mut text: String, code: KeyCode) {
+        match code {
+            KeyCode::Esc => return,
+            KeyCode::Enter => return self.run_command(&text),
+            KeyCode::Backspace => {
+                text.pop();
+            }
+            KeyCode::Char(c) => text.push(c),
+            _ => {}
+        }
+        self.modal = Modal::Command(text);
+    }
+
+    /// Runs a command typed after `:` (FR-42 to FR-44).
+    fn run_command(&mut self, text: &str) {
+        match text {
+            "w" => {
+                self.save();
+            }
+            "q" if self.unsaved() => self.status = "unsaved changes (add ! to override)".into(),
+            "q" | "q!" => self.quit = true,
+            "wq" | "x" => self.quit = self.save(),
+            _ => self.status = format!("not a command: {text}"),
         }
     }
 
@@ -420,6 +496,9 @@ impl App {
             KeyCode::Tab => self.tab = (self.tab + 1) % 3,
             KeyCode::BackTab => self.tab = (self.tab + 2) % 3,
             KeyCode::Char('q') => self.request_quit(),
+            KeyCode::Char('?') => self.modal = Modal::Help,
+            KeyCode::Char(':') => self.modal = Modal::Command(String::new()),
+            _ if self.move_key(code) => {}
             _ => self.tab_key(code),
         }
     }
@@ -437,13 +516,12 @@ impl App {
     /// A key in the left pane of the Rules tab (FR-15 to FR-17, FR-19).
     fn rules_key(&mut self, code: KeyCode) {
         match code {
-            KeyCode::Up | KeyCode::Down => {
-                self.rule = step(self.rule, rules::all().len(), code == KeyCode::Down);
-            }
             KeyCode::Char(' ') => self.toggle_enabled(),
             KeyCode::Char('s') => self.cycle_severity(),
             // A rule without options has nothing to select in the right pane.
-            KeyCode::Enter if !self.selected_rule().options().is_empty() => self.option = Some(0),
+            KeyCode::Enter | KeyCode::Char('l') if !self.selected_rule().options().is_empty() => {
+                self.option = Some(0)
+            }
             _ => {}
         }
     }
@@ -469,19 +547,15 @@ impl App {
     /// A key in the right pane of the Rules tab (FR-19, FR-20).
     fn options_key(&mut self, code: KeyCode) {
         let rule = self.selected_rule();
-        let index = self.option.unwrap_or(0);
-        let Some(spec) = rule.options().get(index) else {
+        let Some(spec) = rule.options().get(self.option.unwrap_or(0)) else {
             return self.option = None;
         };
         match code {
-            KeyCode::Up | KeyCode::Down => {
-                self.option = Some(step(index, rule.options().len(), code == KeyCode::Down));
-            }
-            KeyCode::Esc => self.option = None,
+            KeyCode::Esc | KeyCode::Char('h') => self.option = None,
             KeyCode::Char('x') if edit::is_set(&self.doc, rule.id(), spec.name) => {
                 self.set(rule.id(), spec.name, None);
             }
-            KeyCode::Enter => {
+            KeyCode::Enter | KeyCode::Char('i') => {
                 self.modal = Modal::Input(Input {
                     kind: InputKind::Option,
                     label: format!("{} = ", spec.name),
@@ -503,9 +577,6 @@ impl App {
             })
         };
         match (code, selected) {
-            (KeyCode::Up | KeyCode::Down, _) => {
-                self.term = step(self.term, self.terms.len(), code == KeyCode::Down);
-            }
             (KeyCode::Char('a'), _) => self.modal = preferred(None, ""),
             (KeyCode::Char('e'), Some(term)) => {
                 self.modal = preferred(Some(self.term), &term.preferred);
@@ -517,11 +588,7 @@ impl App {
 
     /// A key in the Lint tab (FR-28, FR-29, FR-31).
     fn lint_key(&mut self, code: KeyCode) {
-        let findings = self.outcome.as_ref().map_or(0, |run| run.findings.len());
         match code {
-            KeyCode::Up | KeyCode::Down => {
-                self.scroll = step(self.scroll, findings, code == KeyCode::Down);
-            }
             KeyCode::Char('r') => self.run_lint(),
             KeyCode::Char('t') => self.write_todo(),
             _ => {}
@@ -656,6 +723,7 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::buffer::CellWidth;
     use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+    use ratatui::style::{Color, Modifier};
 
     use super::*;
     use crate::rules;
@@ -1531,5 +1599,419 @@ mod tests {
             Some("[rules.acronym-definition]\nenabled = false\n")
         );
         assert_eq!(tmp.read("md-lint.dict.toml").as_deref(), Some(DICT_A));
+    }
+
+    // --- Vim keys, commands and look (FR-36 to FR-53) ---
+
+    /// The rendered 80x24 buffer, one row of cells per screen line.
+    fn rows(app: &App) -> Vec<Vec<ratatui::buffer::Cell>> {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        buffer.content.chunks(80).map(<[_]>::to_vec).collect()
+    }
+
+    /// The start column of `text` in a row of cells, one character per cell (ASCII text).
+    fn find_cells(row: &[ratatui::buffer::Cell], text: &str) -> Option<usize> {
+        let chars: Vec<String> = text.chars().map(String::from).collect();
+        (0..=row.len().saturating_sub(chars.len())).find(|&x| {
+            chars
+                .iter()
+                .enumerate()
+                .all(|(i, c)| row[x + i].symbol() == c)
+        })
+    }
+
+    /// The cells of `text` on the first screen line that contains both `line` and `text`.
+    #[track_caller]
+    fn cells_of(app: &App, line: &str, text: &str) -> Vec<ratatui::buffer::Cell> {
+        let lines = screen(app);
+        for (y, row) in rows(app).iter().enumerate() {
+            if !lines[y].contains(line) {
+                continue;
+            }
+            if let Some(x) = find_cells(row, text) {
+                return row[x..x + text.chars().count()].to_vec();
+            }
+        }
+        panic!("no line with {line:?} and {text:?}:\n{}", lines.join("\n"));
+    }
+
+    /// Asserts that every cell of `text` on the line with `line` has foreground `color`.
+    #[track_caller]
+    fn assert_fg(app: &App, line: &str, text: &str, color: Color) {
+        let cells = cells_of(app, line, text);
+        assert!(
+            cells.iter().all(|cell| cell.fg == color),
+            "{text:?} on {line:?} is not {color:?}: {:?}",
+            cells.iter().map(|cell| cell.fg).collect::<Vec<_>>()
+        );
+    }
+
+    /// The color of the border cell just before the box title `title` (FR-45).
+    #[track_caller]
+    fn border_fg(app: &App, title: &str) -> Color {
+        for row in rows(app).iter().skip(1) {
+            let border = |&x: &usize| x > 0 && "┌╭┏╔─━═".contains(row[x - 1].symbol());
+            if let Some(x) = find_cells(row, title).filter(border) {
+                return row[x - 1].fg;
+            }
+        }
+        panic!("no box titled {title:?}:\n{}", screen(app).join("\n"));
+    }
+
+    /// The second-to-last screen line: the key-hint line (FR-9, FR-46).
+    fn hint_line(app: &App) -> String {
+        let mut lines = screen(app);
+        lines.pop();
+        lines.pop().unwrap()
+    }
+
+    /// The lines below the tab bar that hold a reversed cell: the selected rows (FR-47).
+    fn selected_rows(app: &App) -> Vec<String> {
+        let lines = screen(app);
+        let reversed = |row: &Vec<ratatui::buffer::Cell>| {
+            row.iter()
+                .any(|cell| cell.modifier.contains(Modifier::REVERSED))
+        };
+        let rows = rows(app);
+        (1..rows.len())
+            .filter(|&y| reversed(&rows[y]))
+            .map(|y| lines[y].clone())
+            .collect()
+    }
+
+    /// Asserts that exactly one row is selected and that it contains `text`.
+    #[track_caller]
+    fn assert_selected(app: &App, text: &str) {
+        let selected = selected_rows(app);
+        assert!(
+            selected.len() == 1 && selected[0].contains(text),
+            "selected rows {selected:?}, expected one with {text:?}"
+        );
+    }
+
+    /// Types `:<command>` and `Enter` (FR-41).
+    fn command(app: &mut App, text: &str) {
+        ch(app, ':');
+        type_text(app, text);
+        press(app, KeyCode::Enter);
+    }
+
+    #[test]
+    fn ac_23_fr_36_fr_37_fr_38_vim_moves_in_the_rule_list() {
+        let tmp = Tmp::new("ac_23");
+        let mut app = tmp.app(&[]);
+        ch(&mut app, 'j');
+        assert_selected(&app, "[x] code-table-integrity  default");
+        ch(&mut app, 'k');
+        assert_selected(&app, "[x] acronym-definition  default");
+        ch(&mut app, 'G');
+        assert_selected(&app, "[x] word-lint  default");
+        ch(&mut app, 'g');
+        assert_selected(&app, "[x] acronym-definition  default");
+        ctrl(&mut app, 'd');
+        assert_selected(&app, "[x] paragraph-nesting  default");
+        ctrl(&mut app, 'u');
+        assert_selected(&app, "[x] acronym-definition  default");
+    }
+
+    #[test]
+    fn fr_37_home_and_end_select_the_first_and_last_rule() {
+        let tmp = Tmp::new("fr_37");
+        let mut app = tmp.app(&[]);
+        press(&mut app, KeyCode::End);
+        assert_selected(&app, "[x] word-lint  default");
+        press(&mut app, KeyCode::Home);
+        assert_selected(&app, "[x] acronym-definition  default");
+    }
+
+    #[test]
+    fn fr_38_ctrl_d_and_ctrl_u_stop_at_the_ends() {
+        let tmp = Tmp::new("fr_38");
+        let mut app = tmp.app(&[]);
+        ctrl(&mut app, 'd');
+        ctrl(&mut app, 'd');
+        assert_selected(&app, "[x] word-lint  default");
+        ctrl(&mut app, 'u');
+        ctrl(&mut app, 'u');
+        assert_selected(&app, "[x] acronym-definition  default");
+    }
+
+    #[test]
+    fn ac_24_fr_39_fr_40_fr_45_h_l_i_and_focused_border() {
+        let tmp = Tmp::new("ac_24");
+        let mut app = tmp.app(&[]);
+        select_rule(&mut app, "section-size");
+        ch(&mut app, 'l');
+        assert_eq!(border_fg(&app, "Options: section-size"), Color::Cyan);
+        assert_ne!(border_fg(&app, "Rules"), Color::Cyan);
+        ch(&mut app, 'i');
+        assert_shows(&app, "Input");
+        assert_shows(&app, "max_tokens = 1000_");
+        press(&mut app, KeyCode::Esc);
+        ch(&mut app, 'h');
+        assert_eq!(border_fg(&app, "Rules"), Color::Cyan);
+        assert_ne!(border_fg(&app, "Options: section-size"), Color::Cyan);
+    }
+
+    #[test]
+    fn ac_25_fr_41_fr_42_w_saves_and_q_quits() {
+        let tmp = Tmp::new("ac_25");
+        let mut app = tmp.app(&[]);
+        press(&mut app, KeyCode::Char(' '));
+        ch(&mut app, ':');
+        type_text(&mut app, "w");
+        assert!(hint_line(&app).contains(":w_"), "{}", hint_line(&app));
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(
+            tmp.read("md-lint.toml").as_deref(),
+            Some("[rules.acronym-definition]\nenabled = false\n")
+        );
+        assert!(
+            status(&app).contains("saved md-lint.toml"),
+            "{}",
+            status(&app)
+        );
+        assert!(app.is_running());
+        command(&mut app, "q");
+        assert!(!app.is_running());
+    }
+
+    #[test]
+    fn fr_41_esc_closes_the_command_input_without_running_it() {
+        let tmp = Tmp::new("fr_41");
+        let mut app = tmp.app(&[]);
+        ch(&mut app, ':');
+        type_text(&mut app, "q");
+        press(&mut app, KeyCode::Esc);
+        assert!(app.is_running());
+        assert!(!hint_line(&app).contains(":q_"), "{}", hint_line(&app));
+    }
+
+    #[test]
+    fn ac_26_fr_42_fr_43_q_refuses_unsaved_and_q_bang_quits() {
+        let tmp = Tmp::new("ac_26");
+        let mut app = tmp.app(&[]);
+        press(&mut app, KeyCode::Char(' '));
+        command(&mut app, "q");
+        assert!(
+            status(&app).contains("unsaved changes (add ! to override)"),
+            "{}",
+            status(&app)
+        );
+        assert!(app.is_running());
+        command(&mut app, "q!");
+        assert!(!app.is_running());
+        assert!(!tmp.0.join("md-lint.toml").exists());
+    }
+
+    #[test]
+    fn ac_27_fr_42_wq_saves_and_quits() {
+        let tmp = Tmp::new("ac_27");
+        let mut app = tmp.app(&[]);
+        press(&mut app, KeyCode::Char(' '));
+        command(&mut app, "wq");
+        assert!(!app.is_running());
+        assert_eq!(
+            tmp.read("md-lint.toml").as_deref(),
+            Some("[rules.acronym-definition]\nenabled = false\n")
+        );
+    }
+
+    #[test]
+    fn ac_27_fr_42_wq_stays_when_the_save_fails() {
+        let tmp = Tmp::new("ac_27_fail");
+        std::fs::create_dir(tmp.0.join("md-lint.toml")).unwrap();
+        let mut app = tmp.app(&[]);
+        press(&mut app, KeyCode::Char(' '));
+        command(&mut app, "wq");
+        assert!(app.is_running());
+        let status = status(&app);
+        assert!(status.starts_with("cannot save md-lint.toml: "), "{status}");
+    }
+
+    #[test]
+    fn fr_42_x_saves_and_quits() {
+        let tmp = Tmp::new("fr_42_x");
+        let mut app = tmp.app(&[]);
+        press(&mut app, KeyCode::Char(' '));
+        command(&mut app, "x");
+        assert!(!app.is_running());
+        assert_eq!(
+            tmp.read("md-lint.toml").as_deref(),
+            Some("[rules.acronym-definition]\nenabled = false\n")
+        );
+    }
+
+    #[test]
+    fn ac_28_fr_44_unknown_command() {
+        let tmp = Tmp::new("ac_28");
+        let mut app = tmp.app(&[]);
+        command(&mut app, "foo");
+        assert!(
+            status(&app).contains("not a command: foo"),
+            "{}",
+            status(&app)
+        );
+        assert!(!app.input_open());
+        assert!(!hint_line(&app).contains(":foo"), "{}", hint_line(&app));
+        assert!(app.is_running());
+    }
+
+    #[test]
+    fn ac_29_fr_46_key_hint_line() {
+        let tmp = Tmp::new("ac_29");
+        let mut app = tmp.app(&[]);
+        let hint = |app: &App, text: &str| {
+            assert!(hint_line(app).contains(text), "{:?}", hint_line(app));
+        };
+        hint(
+            &app,
+            "j/k move  Space toggle  s severity  l/Enter options  ? help  q quit",
+        );
+        ch(&mut app, '2');
+        hint(&app, "j/k move  a add  e edit  d delete  ? help  q quit");
+        ch(&mut app, '3');
+        hint(&app, "j/k scroll  r run  t todo.md  ? help  q quit");
+        ch(&mut app, '2');
+        ch(&mut app, 'a');
+        hint(&app, "Enter apply  Esc cancel");
+    }
+
+    #[test]
+    fn fr_46_key_hint_line_in_the_right_pane() {
+        let tmp = Tmp::new("fr_46");
+        let mut app = tmp.app(&[]);
+        select_rule(&mut app, "section-size");
+        press(&mut app, KeyCode::Enter);
+        let hint = hint_line(&app);
+        assert!(
+            hint.contains("j/k move  i/Enter edit  x reset  h/Esc back  ? help"),
+            "{hint:?}"
+        );
+    }
+
+    #[test]
+    fn ac_30_fr_47_fr_9_colors_of_the_rule_list_and_tab_bar() {
+        let tmp = Tmp::new("ac_30");
+        tmp.write(
+            "md-lint.toml",
+            "[rules.code-table-integrity]\nenabled = false\nseverity = \"warning\"\n[rules.acronym-definition]\nseverity = \"error\"\n",
+        );
+        let app = tmp.app(&[]);
+        assert_fg(&app, "acronym-definition", "[x]", Color::Green);
+        assert_fg(&app, "acronym-definition", "error", Color::Red);
+        assert_fg(&app, "code-table-integrity", "[ ]", Color::DarkGray);
+        assert_fg(&app, "code-table-integrity", "warning", Color::Yellow);
+        let tab = cells_of(&app, "[1] Rules", "[1] Rules");
+        let bold_reversed = Modifier::BOLD | Modifier::REVERSED;
+        assert!(
+            tab.iter().all(|cell| cell.modifier.contains(bold_reversed)),
+            "{:?}",
+            tab.iter().map(|cell| cell.modifier).collect::<Vec<_>>()
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_31_fr_48_fr_53_finding_colors_and_bar_chart() {
+        let tmp = Tmp::new("ac_31");
+        tmp.write("a.md", A_BAD);
+        let mut app = tmp.app(&["a.md"]);
+        ch(&mut app, '3');
+        ch(&mut app, 'r');
+        finish_run(&mut app);
+        assert_fg(&app, A_FINDING, A_FINDING, Color::Red);
+        let lines = screen(&app);
+        let chart = lines
+            .iter()
+            .position(|line| line.contains("Findings per rule"))
+            .unwrap_or_else(|| panic!("no chart:\n{}", lines.join("\n")));
+        assert!(
+            lines[chart + 1..]
+                .iter()
+                .any(|line| line.contains("heading-hierarchy") && line.contains('1')),
+            "{}",
+            lines.join("\n")
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_31_fr_53_no_chart_without_findings() {
+        let tmp = Tmp::new("ac_31_none");
+        tmp.write("b.md", "Text.\n");
+        let mut app = tmp.app(&["b.md"]);
+        ch(&mut app, '3');
+        ch(&mut app, 'r');
+        finish_run(&mut app);
+        assert_shows(&app, "No findings.");
+        assert!(!shows(&app, "Findings per rule"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn fr_48_summary_line_is_bold() {
+        let tmp = Tmp::new("fr_48");
+        tmp.write("a.md", A_BAD);
+        let mut app = tmp.app(&["a.md"]);
+        ch(&mut app, '3');
+        ch(&mut app, 'r');
+        finish_run(&mut app);
+        let summary = "1 errors, 1 warnings in 1 files";
+        let cells = cells_of(&app, summary, summary);
+        assert!(
+            cells
+                .iter()
+                .all(|cell| cell.modifier.contains(Modifier::BOLD))
+        );
+    }
+
+    #[test]
+    fn ac_32_fr_49_fr_50_input_and_prompt_popups() {
+        let tmp = Tmp::new("ac_32");
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '2');
+        ch(&mut app, 'a');
+        assert_shows(&app, "Input");
+        let lines = screen(&app);
+        let line = lines.iter().find(|line| line.contains("Preferred: _"));
+        let line = line.unwrap_or_else(|| panic!("no input:\n{}", lines.join("\n")));
+        assert!(!line.starts_with("Preferred: _"), "{line:?}");
+        press(&mut app, KeyCode::Esc);
+        ch(&mut app, '1');
+        press(&mut app, KeyCode::Char(' '));
+        ch(&mut app, 'q');
+        assert_shows(&app, "Confirm");
+        assert_shows(&app, QUIT_PROMPT);
+    }
+
+    #[test]
+    fn ac_33_fr_51_fr_52_help_popup() {
+        let tmp = Tmp::new("ac_33");
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '?');
+        assert_shows(&app, "Keys");
+        assert_shows(&app, ":w :q :wq :q!    save/quit");
+        press(&mut app, KeyCode::Char(' '));
+        assert_shows(&app, "Keys");
+        // The popup may cover the rule list, so the ignored `Space` is checked by the
+        // missing unsaved mark here and by the rule line after the popup closes.
+        assert!(!unsaved(&app), "{}", tab_bar(&app));
+        press(&mut app, KeyCode::Esc);
+        assert!(!shows(&app, "this help"));
+        assert_shows(&app, "[x] acronym-definition  default");
+        assert!(app.is_running());
+    }
+
+    #[test]
+    fn fr_52_q_and_question_mark_close_the_help_popup() {
+        let tmp = Tmp::new("fr_52");
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '?');
+        ch(&mut app, 'q');
+        assert!(app.is_running());
+        assert!(!shows(&app, "this help"));
+        ch(&mut app, '?');
+        ch(&mut app, '?');
+        assert!(!shows(&app, "this help"));
     }
 }
