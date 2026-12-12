@@ -1,6 +1,6 @@
 //! Integration tests for spec `tui`: the `--tui` checks that happen before the screen
 //! opens. Stdin and stdout are not terminals here, so the TUI itself never starts; its
-//! behaviour (AC-4 to AC-20, AC-22) is unit-tested in `src/tui/mod.rs`. AC-21 is a manual check.
+//! behaviour (AC-4 to AC-20, AC-22 to AC-33) is unit-tested in `src/tui/mod.rs`. AC-21 is a manual check.
 
 mod common;
 
