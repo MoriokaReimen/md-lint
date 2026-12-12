@@ -113,25 +113,33 @@ pub fn check_documents(docs: &[Document], settings: &Settings) -> Vec<Finding> {
 }
 
 /// Lists the Markdown files under `dir` (contract C-5) as displayed paths (contract C-6),
-/// unsorted. `shown` is the displayed path of `dir`.
-fn walk(dir: &Path, shown: &str, files: &mut Vec<String>) -> std::io::Result<()> {
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
+/// unsorted. `shown` is the displayed path of `dir`. A directory that cannot be read gives
+/// an error entry under its own displayed path; the walk goes on with the others.
+fn walk(dir: &Path, shown: &str, targets: &mut Vec<(String, Result<String, String>)>) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            let message = format!("{shown}: {}", io_reason(&error));
+            return targets.push((shown.to_string(), Err(message)));
+        }
+    };
+    for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') {
             continue;
         }
         let shown = format!("{shown}/{name}");
-        if entry.file_type()?.is_dir() {
-            walk(&entry.path(), &shown, files)?;
+        if entry.path().is_dir() {
+            walk(&entry.path(), &shown, targets);
         } else if name.ends_with(".md") {
-            files.push(shown);
+            targets.push((shown.clone(), Ok(shown)));
         }
     }
-    Ok(())
 }
 
-/// Expands one PATH argument into the files to lint, or the runtime error for it.
+/// Expands one PATH argument into the files to lint, or the runtime error for it. Files
+/// and errors found in a directory are in byte-wise order of their displayed path
+/// (contract C-7).
 fn expand_path(path: &str) -> Vec<Result<String, String>> {
     let metadata = match std::fs::metadata(path) {
         Ok(metadata) => metadata,
@@ -141,17 +149,13 @@ fn expand_path(path: &str) -> Vec<Result<String, String>> {
         return vec![Ok(path.to_string())];
     }
     let shown = match path.trim_end_matches('/') {
-        "" => "/",
+        "" => path,
         trimmed => trimmed,
     };
-    let mut files = Vec::new();
-    let walked = walk(Path::new(path), shown.trim_end_matches('/'), &mut files);
-    files.sort_unstable();
-    let mut targets: Vec<_> = files.into_iter().map(Ok).collect();
-    if let Err(error) = walked {
-        targets.push(Err(format!("{path}: {}", io_reason(&error))));
-    }
-    targets
+    let mut targets = Vec::new();
+    walk(Path::new(path), shown.trim_end_matches('/'), &mut targets);
+    targets.sort_by(|a, b| a.0.cmp(&b.0));
+    targets.into_iter().map(|(_, target)| target).collect()
 }
 
 /// Expands the PATH arguments in command-line order (contract C-7).
@@ -210,9 +214,15 @@ pub async fn lint(paths: &[String], settings: Arc<Settings>) -> Outcome {
     let mut docs = Vec::new();
     for task in tasks {
         match task.await {
-            Ok(Ok((doc, findings))) => {
-                docs.push(doc);
+            Ok(Ok((mut doc, mut findings))) => {
+                // Number the documents by their place among the readable files, so that
+                // `docs[doc.index]` holds in `check_all`. The order stays contract C-7.
+                doc.index = docs.len();
+                findings
+                    .iter_mut()
+                    .for_each(|finding| finding.file = doc.index);
                 outcome.findings.extend(findings);
+                docs.push(doc);
             }
             Ok(Err(message)) => outcome.errors.push(message),
             Err(error) => outcome.errors.push(error.to_string()),

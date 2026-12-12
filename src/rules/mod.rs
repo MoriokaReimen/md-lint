@@ -65,7 +65,7 @@ pub trait Rule: Send + Sync {
     }
 
     /// Returns the findings that need every file of the run. `docs` is in lint order
-    /// (contract C-7) and holds only the files that could be read.
+    /// (contract C-7) and holds only the files that could be read. `docs[i].index == i`.
     fn check_all(&self, _docs: &[Document], _config: &RuleConfig) -> Vec<Finding> {
         Vec::new()
     }

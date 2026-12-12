@@ -56,7 +56,8 @@ pub struct Heading {
 
 /// The prose of one paragraph, heading or list item (contract C-30): its text events
 /// joined, with soft and hard line breaks as `\n`. Code spans, inline HTML and link
-/// destinations are left out.
+/// destinations are left out. A table (a row with `|` followed by a delimiter row such as
+/// `|---|---|`) gives one block per cell, since CommonMark itself has no tables.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProseBlock {
     /// The heading level when the block is a heading.
@@ -210,18 +211,16 @@ impl Document {
     /// Converts a byte offset into a 1-based `(line, column)`, the column counted in
     /// characters (contract C-15, C-16). An offset inside a character counts as that character.
     pub fn position(&self, offset: usize) -> (usize, usize) {
-        let offset = offset.min(self.text.len());
+        let mut offset = offset.min(self.text.len());
+        while !self.text.is_char_boundary(offset) {
+            offset -= 1;
+        }
         let line = self
             .line_starts
             .partition_point(|&start| start <= offset)
             .max(1);
         let start = self.line_starts.get(line - 1).copied().unwrap_or(0);
-        let column = self
-            .text
-            .char_indices()
-            .skip_while(|&(index, _)| index < start)
-            .take_while(|&(index, _)| index < offset)
-            .count();
+        let column = self.text[start..offset].chars().count();
         (line, column + 1)
     }
 
@@ -338,6 +337,29 @@ fn is_inline_end(tag: &TagEnd) -> bool {
     )
 }
 
+/// Whether `line` is a table delimiter row: only `|`, `-`, `:` and spaces, with at least
+/// one `-` and one `|`.
+fn is_delimiter_row(line: &str) -> bool {
+    let allowed = |ch: char| matches!(ch, '|' | '-' | ':' | ' ');
+    line.chars().all(allowed) && line.contains('-') && line.contains('|')
+}
+
+/// The byte index of the header row when the block's lines hold a table: a line with a
+/// `|` directly followed by a delimiter row. CommonMark has no tables, so a table reaches
+/// the prose as an ordinary paragraph.
+fn table_start(block: &ProseBlock) -> Option<usize> {
+    let mut start = 0;
+    let mut lines = block.text.split('\n').peekable();
+    while let Some(line) = lines.next() {
+        let next = lines.peek().copied().unwrap_or("");
+        if line.contains('|') && is_delimiter_row(next) {
+            return Some(start);
+        }
+        start += line.len() + 1;
+    }
+    None
+}
+
 /// Collects prose blocks while walking the events.
 #[derive(Default)]
 struct ProseBuilder {
@@ -355,12 +377,51 @@ impl ProseBuilder {
         let offsets = std::mem::take(&mut self.offsets);
         if !text.is_empty() {
             let heading = self.heading;
-            self.blocks.push(ProseBlock {
+            let block = ProseBlock {
                 heading,
                 text,
                 offsets,
-            });
+            };
+            match table_start(&block) {
+                Some(row) if heading.is_none() => self.push_table(&block, row),
+                _ => self.blocks.push(block),
+            }
         }
+    }
+
+    /// Pushes a paragraph that holds a table: the lines before the header row as one block,
+    /// then every cell as its own block (contract C-30, C-31). The delimiter row is dropped.
+    /// `row` is the byte index of the header row in the block's text.
+    fn push_table(&mut self, block: &ProseBlock, row: usize) {
+        self.push_slice(block, 0..row);
+        let mut start = row;
+        for (number, line) in block.text[row..].split('\n').enumerate() {
+            if number != 1 {
+                let mut cell = start;
+                for part in line.split('|') {
+                    self.push_slice(block, cell..cell + part.len());
+                    cell += part.len() + 1;
+                }
+            }
+            start += line.len() + 1;
+        }
+    }
+
+    /// Pushes the part of `block` at `range` as a block of its own, trimmed; nothing when
+    /// it is blank.
+    fn push_slice(&mut self, block: &ProseBlock, range: Range<usize>) {
+        let piece = &block.text[range.clone()];
+        let trimmed = piece.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let start = range.start + (piece.len() - piece.trim_start().len());
+        let end = start + trimmed.len();
+        self.blocks.push(ProseBlock {
+            heading: None,
+            text: trimmed.to_string(),
+            offsets: block.offsets[start..end].to_vec(),
+        });
     }
 
     /// Appends text found at `range`. When the text equals its source byte for byte, each
@@ -426,15 +487,19 @@ fn headings(doc: &Document) -> Vec<Heading> {
                 open = true;
             }
             Event::End(TagEnd::Heading(_)) => open = false,
-            Event::Text(text) | Event::Code(text) if open => {
-                if let Some(heading) = headings.last_mut() {
-                    heading.text.push_str(text);
-                }
-            }
+            Event::Text(text) | Event::Code(text) if open => push_heading_text(&mut headings, text),
+            Event::SoftBreak | Event::HardBreak if open => push_heading_text(&mut headings, " "),
             _ => {}
         }
     }
     headings
+}
+
+/// Appends plain text to the heading being read.
+fn push_heading_text(headings: &mut [Heading], text: &str) {
+    if let Some(heading) = headings.last_mut() {
+        heading.text.push_str(text);
+    }
 }
 
 /// Creates a heading with empty text from the range of its start event.
@@ -447,7 +512,7 @@ fn new_heading(doc: &Document, level: u8, range: &Range<usize>) -> Heading {
         line,
         end_line,
         text: String::new(),
-        setext: !source.trim_start().starts_with('#'),
+        setext: source.contains('\n'),
         range: range.clone(),
     }
 }
@@ -593,6 +658,33 @@ mod tests {
                 (2, 6, 6, "C", false)
             ]
         );
+    }
+
+    #[test]
+    fn headings_setext_text_starting_with_hash_and_line_breaks() {
+        let doc = doc("#foo\n===\n\nA\nB\n---\n");
+        let got: Vec<_> = doc
+            .headings
+            .iter()
+            .map(|h| (h.text.as_str(), h.setext))
+            .collect();
+        assert_eq!(got, [("#foo", true), ("A B", true)]);
+    }
+
+    #[test]
+    fn c_30_c_31_table_cells_are_separate_prose_blocks() {
+        let doc = doc("intro\n| a | b |\n|---|---|\n| One. Two | x |\n");
+        let texts: Vec<_> = doc.prose.iter().map(|block| block.text.as_str()).collect();
+        assert_eq!(texts, ["intro", "a", "b", "One. Two", "x"]);
+        assert_eq!(doc.position(doc.prose[3].offset(0)), (4, 3));
+        assert_eq!(doc.position(doc.prose[4].offset(0)), (4, 14));
+    }
+
+    #[test]
+    fn position_inside_a_character_floors_to_it() {
+        let doc = doc("あい\n");
+        assert_eq!(doc.position(1), (1, 1));
+        assert_eq!(doc.position(4), (1, 2));
     }
 
     #[test]

@@ -51,7 +51,7 @@ fn ac_2_short_help() {
         "{}",
         run.stdout
     );
-    assert_eq!(run.code, Some(0));
+    assert_eq!((run.stderr.as_str(), run.code), ("", Some(0)));
 }
 
 #[test]
@@ -213,4 +213,22 @@ fn c_27_invalid_config_wrong_type_and_bad_toml() {
         run.stderr
     );
     assert_eq!((run.stdout.as_str(), run.code), ("", Some(2)));
+}
+
+#[test]
+fn c_5_c_6_c_7_directory_walk_reports_errors_in_path_order() {
+    let sandbox = Sandbox::new("c_5_walk");
+    sandbox
+        .write("docs/z.md", [0xff_u8])
+        .write("docs/sub/b.md", [0xff_u8])
+        .write("docs/.hidden/c.md", [0xff_u8])
+        .write("docs/note.txt", [0xff_u8])
+        .write("a.txt", [0xff_u8]);
+    let run = sandbox.run(&["a.txt", "docs/"]);
+    assert_eq!(
+        run,
+        err(
+            "md-lint: a.txt: invalid UTF-8\nmd-lint: docs/sub/b.md: invalid UTF-8\nmd-lint: docs/z.md: invalid UTF-8\n"
+        )
+    );
 }
