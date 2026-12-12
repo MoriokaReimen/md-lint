@@ -1,5 +1,5 @@
 //! Drawing of the TUI (spec `tui` FR-9, FR-10, FR-15, FR-18, FR-22, FR-27, FR-29,
-//! FR-45 to FR-53).
+//! FR-45 to FR-53, FR-61 to FR-63).
 
 use std::collections::BTreeMap;
 
@@ -7,9 +7,9 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Bar, BarChart, Block, Clear, List, ListState, Paragraph};
+use ratatui::widgets::{Bar, BarChart, Block, Clear, List, ListState, Paragraph, Wrap};
 
-use super::{App, Modal, QUIT_PROMPT, edit};
+use super::{App, Modal, QUIT_PROMPT, edit, help};
 use crate::finding::{Finding, Severity};
 use crate::rules;
 use crate::runner::Outcome;
@@ -138,6 +138,11 @@ fn rules_tab(app: &App, frame: &mut Frame, area: Rect) {
     let block = boxed("Rules".to_string(), app.option.is_none());
     list(frame, left, block, lines.collect(), Some(app.rule));
     let rule = app.selected_rule();
+    // The Options box fits its lines (or `No options.`) plus borders; Help takes the rest (FR-61).
+    let height = rule.options().len().max(1) as u16 + 2;
+    let [right, help] =
+        Layout::vertical([Constraint::Length(height), Constraint::Min(0)]).areas(right);
+    frame.render_widget(help_box(app, rule), help);
     let block = boxed(format!("Options: {}", rule.id()), app.option.is_some());
     if rule.options().is_empty() {
         return frame.render_widget(Paragraph::new("No options.").block(block), right);
@@ -153,6 +158,30 @@ fn rules_tab(app: &App, frame: &mut Frame, area: Rect) {
     };
     let lines = rule.options().iter().map(option_line).collect();
     list(frame, right, block, lines, app.option);
+}
+
+/// The Help box: the selected rule's description (FR-62), or the selected option's
+/// description, type and default, and example (FR-63), wrapped at word boundaries (FR-61).
+fn help_box(app: &App, rule: &dyn rules::Rule) -> Paragraph<'static> {
+    let option = app.option.and_then(|index| rule.options().get(index));
+    let lines = match option {
+        None => vec![Line::from(help::rule_description(rule.id()))],
+        Some(spec) => {
+            let (description, example) = help::option_help(rule.id(), spec.name);
+            vec![
+                Line::from(description),
+                Line::from(format!(
+                    "Type: {}  Default: {}",
+                    spec.kind.name(),
+                    spec.default_value()
+                )),
+                Line::from(format!("Example: {} = {example}", spec.name)),
+            ]
+        }
+    };
+    Paragraph::new(lines)
+        .block(boxed("Help".to_string(), false))
+        .wrap(Wrap { trim: true })
 }
 
 /// The Dictionary tab: the terms box titled with the file on the left (FR-22), the

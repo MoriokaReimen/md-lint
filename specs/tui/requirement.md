@@ -3,13 +3,13 @@ type: Requirement
 title: Terminal user interface
 description: Interactive terminal mode for editing the configuration and the dictionary (terms and acronyms) and for running lint on the edited settings.
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: "2026-12-13T09:00:00Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-13T12:00:00Z" }
 ---
 
 # Terminal user interface
 
 ## Summary
-`md-lint --tui [--config <FILE>] [PATH]...` opens a full-screen terminal UI built with `ratatui` and `crossterm`. It has three tabs: Rules (edit the configuration), Dictionary (edit the terms and acronyms of the dictionary) and Lint (run lint with the settings being edited and look at the findings). Files change only when the user saves. Lists and commands follow vim key bindings, panes are bordered and colored, and inputs and prompts open as popups.
+`md-lint --tui [--config <FILE>] [PATH]...` opens a full-screen terminal UI built with `ratatui` and `crossterm`. It has three tabs: Rules (edit the configuration), Dictionary (edit the terms and acronyms of the dictionary) and Lint (run lint with the settings being edited and look at the findings). Files change only when the user saves. Lists and commands follow vim key bindings, panes are bordered and colored, and inputs and prompts open as popups. A Help box in the Rules tab explains the selected rule or option, with an example.
 
 Overrides contract C-8: in TUI mode PATH is optional and defaults to `.`.
 
@@ -116,6 +116,66 @@ These keys work when no text input, prompt or popup is open, in addition to the 
 - FR-59: The `Acronym: ` input is refused with `invalid acronym '<name>'` or `duplicate acronym '<name>'` (word-lint FR-9), and the `Expansion: ` input with `empty expansion for '<name>'`, in the status line. A refused input stays open.
 - FR-60: Saving writes acronyms as `[[acronyms]]` tables with `name` and `expansion`, after the `[[terms]]` tables, and follows FR-32, FR-33 and FR-35.
 
+### Help box
+- FR-61: In the Rules tab the right column holds the `Options: <rule-id>` box on top and a bordered box titled `Help` below it. The Options box is as tall as its lines (the options, or `No options.`) plus its two borders; the Help box takes the rest of the height. The Help box text wraps at word boundaries to the box width.
+- FR-62: When the left pane has the selection, the Help box shows the description of the selected rule from the table in FR-64.
+- FR-63: When the right pane has the selection, the Help box shows three parts for the selected option, from the table in FR-64, each starting on a new line:
+  - the option's description;
+  - `Type: <type>  Default: <default>`, where `<type>` is a name from FR-21 and `<default>` is the default value in TOML syntax as in FR-18;
+  - `Example: <name> = <example>`.
+- FR-64: The texts are:
+
+  | Rule | Description |
+  |---|---|
+  | `acronym-definition` | Acronyms such as RAG must be spelled out at first use. Known acronyms come from a built-in list and the dictionary. |
+  | `code-table-integrity` | Code blocks and tables: unclosed fences, fences without a language, empty table cells. |
+  | `context-clarity` | Phrases that need context the reader may not have, such as "see above". |
+  | `duplicate-section` | Sections that are almost the same as an earlier section, in any input file. |
+  | `freshness` | Documents whose frontmatter date (updated, last_reviewed or version) is too old. |
+  | `frontmatter` | YAML or TOML frontmatter with syntax errors or missing keys. |
+  | `heading-content-alignment` | Level-1 or level-2 sections with many paragraphs but no subheadings. |
+  | `heading-hierarchy` | Skipped heading levels, such as # followed by ###. |
+  | `link-integrity` | Links to files or anchors that do not exist. |
+  | `markup-noise` | Visual noise: runs of blank lines, repeated symbols and large HTML comments. |
+  | `paragraph-nesting` | Paragraphs that are too long and lists nested too deeply. |
+  | `redundant-expression` | Wordy phrases, too many など and vague words. |
+  | `secret-pattern` | Hard-coded secrets: API keys, tokens and passwords. |
+  | `section-size` | Sections that are too long or too short. |
+  | `sentence-complexity` | Hard-to-read sentences: many commas, a distant subject, passives, chains of の. |
+  | `sentence-lint` | Sentences that are too long. |
+  | `syntax-lint` | Markdown syntax mistakes. |
+  | `word-lint` | Inconsistent wording, using the terms of the dictionary. |
+
+  | Rule | Option | Description | Example |
+  |---|---|---|---|
+  | `code-table-integrity` | `max_empty_run` | Most consecutive empty cells allowed in one table row. | `2` |
+  | `context-clarity` | `extra_references` | Extra context-dependent references to report, added to the built-in list. | `["前述の通り", "as mentioned"]` |
+  | `context-clarity` | `extra_instructions` | Extra vague instructions to report, added to the built-in list. | `["いい感じに", "handle appropriately"]` |
+  | `duplicate-section` | `min_chars` | Sections shorter than this many characters are not compared. | `200` |
+  | `duplicate-section` | `similarity` | Report a section at least this similar to an earlier one, from 0.0 to 1.0. | `0.8` |
+  | `freshness` | `max_age_days` | Report a document last updated more than this many days ago. | `180` |
+  | `frontmatter` | `required_keys` | Top-level keys every frontmatter must have. | `["title", "updated"]` |
+  | `heading-content-alignment` | `max_paragraphs` | Most paragraphs allowed in a section without subheadings. | `8` |
+  | `markup-noise` | `max_blank_lines` | Most consecutive blank lines allowed outside code blocks. | `1` |
+  | `markup-noise` | `min_symbol_run` | Report a run of this many identical symbols or more. | `3` |
+  | `markup-noise` | `max_comment_lines` | Most lines an HTML comment may span. | `10` |
+  | `paragraph-nesting` | `max_paragraph_chars` | Most characters allowed in one paragraph. | `600` |
+  | `paragraph-nesting` | `max_list_depth` | Deepest list nesting allowed. | `2` |
+  | `redundant-expression` | `phrases` | Extra phrases to report, as phrase = replacement; an empty replacement means remove it. An entry with a built-in phrase replaces it. | `{ "することができる" = "できる" }` |
+  | `redundant-expression` | `max_nado` | Most など allowed in one sentence. | `2` |
+  | `redundant-expression` | `vague_words` | Extra vague words to report, added to the built-in list. | `["適宜", "some"]` |
+  | `secret-pattern` | `allow` | A match that contains any of these strings is not reported. | `["EXAMPLE", "dummy"]` |
+  | `section-size` | `max_tokens` | Most estimated tokens allowed in a section body. | `2000` |
+  | `section-size` | `min_lines` | Fewest non-blank lines a non-empty section body should have. | `1` |
+  | `sentence-complexity` | `max_commas` | Most commas (、 ， ,) allowed in one sentence. | `4` |
+  | `sentence-complexity` | `max_subject_distance` | Most characters allowed between the subject (は/が) and the end of the sentence. | `40` |
+  | `sentence-complexity` | `max_passives` | Most passive forms allowed in one sentence. | `1` |
+  | `sentence-complexity` | `min_no_chain` | Report a chain of this many の or more. | `3` |
+  | `sentence-lint` | `max_chars` | Most characters allowed in a Japanese sentence. | `80` |
+  | `sentence-lint` | `max_words` | Most words allowed in an English sentence. | `25` |
+  | `word-lint` | `dictionary` | Dictionary file, relative to the configuration file. When empty, word-lint reports nothing. | `"md-lint.dict.toml"` |
+- FR-65: Every rule has a description and every option has a description and an example in FR-64. Each example is a valid value of the option's type and differs from its default.
+
 ## Acceptance Criteria
 The TUI is tested with its state driven by key events and rendered to a `ratatui` `TestBackend` of 80×24 cells in a temporary directory. "Screen shows X" means some screen line contains X.
 - AC-1 (FR-2): When `md-lint --tui` runs with stdin and stdout not connected to a terminal, then stdout is empty, stderr is `md-lint: --tui needs a terminal` and exit code is 2.
@@ -157,6 +217,12 @@ The TUI is tested with its state driven by key events and rendered to a `ratatui
 - AC-35 (FR-59): In the Dictionary tab after AC-34, when `a`, typing `Rag`, `Enter` are sent, then the status line shows `invalid acronym 'Rag'` and the `Acronym: ` input is still open; after replacing the text with `RAG` and `Enter`, the status line shows `duplicate acronym 'RAG'`; after replacing the text with `AST`, `Enter`, typing ` `, `Enter`, the status line shows `empty expansion for 'AST'` and the `Expansion: ` input is still open.
 - AC-36 (FR-55, FR-57, FR-58, FR-60): Given `md-lint.dict.toml` = `"[[terms]]\npreferred = \"A\"\nvariants = [\"a\"]\n\n[[acronyms]]\nname = \"RAG\"\nexpansion = \"x\"\n"` and no `md-lint.toml`, when `2`, `l`, `e`, `Enter`, replacing the expansion text with `検索拡張生成`, `Enter` are sent, then the screen shows `RAG  検索拡張生成` and `A <- a`; after `d`, the screen shows `Delete acronym 'RAG'? (y/n)`; after `y`, the screen shows `No acronyms.`; after `h`, `d`, the screen shows `Delete term 'A'? (y/n)`.
 
+- AC-37 (FR-61, FR-62): Given no `md-lint.toml`, when the TUI starts and `Down` is pressed until `section-size` is selected, then the screen shows a box titled `Help` below the box `Options: section-size`, both in the right column, and the text inside the Help box, its lines trimmed and joined with single spaces, is `Sections that are too long or too short.`
+- AC-38 (FR-63): In the state of AC-37, when `l` is pressed, then the joined Help box text (as in AC-37) is `Most estimated tokens allowed in a section body. Type: integer  Default: 1000 Example: max_tokens = 2000`, and some screen line contains `Type: integer  Default: 1000` and some screen line contains `Example: max_tokens = 2000`; after `j`, some screen line contains `Example: min_lines = 1`; after `h`, the joined Help box text is again `Sections that are too long or too short.`
+- AC-39 (FR-62): Given no `md-lint.toml`, when `heading-hierarchy` is selected, then the right pane shows `No options.` and the joined Help box text is `Skipped heading levels, such as # followed by ###.`
+- AC-40 (FR-63): Given no `md-lint.toml`, when `duplicate-section` is selected and `l`, `j` are pressed, then some screen line contains `Type: float  Default: 0.9` and some screen line contains `Example: similarity = 0.8`.
+- AC-41 (FR-65): For every rule, a unit test checks that its description is not empty, and that every option has a non-empty description and an example that parses as a TOML value its type accepts and that differs from its default.
+
 ## Out of Scope
 - Mouse support and custom key bindings.
 - Vim counts (`5j`), operators (`dd`), visual mode, `/` search and command history.
@@ -165,3 +231,4 @@ The TUI is tested with its state driven by key events and rendered to a `ratatui
 - Repairing an invalid configuration or dictionary inside the TUI.
 - Changing the lint targets inside the TUI.
 - Filtering or sorting findings.
+- Help texts for the Dictionary or Lint tab, translated help texts, and inserting the example into the input.
