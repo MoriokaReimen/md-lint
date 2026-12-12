@@ -8,7 +8,7 @@ disable-model-invocation: true
 Implement feature `$ARGUMENTS` by following "Workflow for a Feature" in the root `CLAUDE.md`. If no feature name was given, list the directories in `specs/` and ask which one.
 
 1. **Isolate.** From the repo root, check that neither `feature/$ARGUMENTS` nor `.claude/worktrees/$ARGUMENTS` exists (`git branch --list`, `git worktree list`). If either one exists, stop and ask. Otherwise run step 1 of `CLAUDE.md`. Keep the absolute worktree path as `WT`.
-2. **Read the spec.** Read `specs/$ARGUMENTS/requirement.md` and show the user its FR and AC IDs in a short list. If it is missing, ambiguous or contradictory, stop and ask. Subagents cannot ask, so settle every question here.
+2. **Read the spec.** Read `specs/$ARGUMENTS/requirement.md` and `specs/contract.md` (if it exists), and show the user the feature's FR and AC IDs in a short list. If `requirement.md` is missing, ambiguous or contradictory, or conflicts with the contract without an explicit override, stop and ask. Subagents cannot ask, so settle every question here.
 3. **Tests.** Run the `test-writer` agent with the feature name and `WT`. If it reports a spec question, ask the user, then run it again.
 4. **Implement.** Run the `implementer` agent with the feature name and `WT`.
 5. **Verify.** Run the `verifier` agent with the feature name and `WT`. On FAIL, send its findings to `implementer` and verify again. If the same problem fails three times, stop and report it to the user.

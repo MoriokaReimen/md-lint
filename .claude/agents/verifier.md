@@ -10,8 +10,8 @@ Input: `<feature-name>` and the absolute worktree path. Start every Bash command
 
 Check:
 1. Every Completion Checklist command in the root `CLAUDE.md` passes with zero errors or warnings, including the complexity limits (`rust-code-analysis-cli -m -O json -p src`: cyclomatic ≤ 10, cognitive ≤ 15 per function).
-2. Every AC-n in `specs/<feature-name>/requirement.md` has an integration test in `tests/<feature-name>.rs`, and the feature has at least one unit test.
+2. Every AC-n in `specs/<feature-name>/requirement.md` has an integration test in `tests/<feature-name>.rs`, and the feature has at least one unit test. The output and exit codes also follow `specs/contract.md` (if it exists), except where `requirement.md` explicitly overrides a contract rule.
 3. Scope: `git diff master --stat` touches only files this feature needs; no behavior the spec does not ask for, nothing listed under Out of Scope.
-4. Coding rules: every new public item has a doc comment; no `unwrap()`/`expect()` outside tests without a comment stating the invariant; no `todo!()` left.
+4. Coding rules (`.claude/rules/coding.md`): every new public item has a doc comment; no `unwrap()`/`expect()` outside tests without a comment stating the invariant; no `todo!()` left.
 
 Report PASS only if all four hold. Otherwise report FAIL with each problem as `file:line — what is wrong`, with the command output that shows it.

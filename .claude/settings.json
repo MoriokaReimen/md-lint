@@ -1,8 +1,4 @@
 {
-  "enabledPlugins": {
-    "rust-analyzer-lsp@claude-plugins-official": true,
-    "ponytail@ponytail": true
-  },
   "hooks": {
     "PostToolUse": [
       {
@@ -15,5 +11,10 @@
         ]
       }
     ]
+  },
+  "enabledPlugins": {
+    "rust-analyzer-lsp@claude-plugins-official": true,
+    "ponytail@ponytail": true,
+    "okf@open-knowledge-format": true
   }
 }
