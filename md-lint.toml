@@ -1,0 +1,139 @@
+# md-lint configuration
+#
+# Every rule is listed below with all of its options set to the default value,
+# unless a comment says otherwise.
+#
+# Keys accepted by every rule:
+#   enabled  = true | false          Turn the rule on or off (default: true).
+#                                    `--rule <id>` runs a rule even when it is disabled here.
+#   severity = "error" | "warning"   Replace the severity of every finding of the rule.
+#                                    Leave it unset to keep each finding's own severity.
+#
+# An unknown rule, an unknown key or a value of the wrong type is an error (exit code 2).
+
+# Acronyms such as "RAG" must be spelled out at first use.
+# Known acronyms come from a built-in list and from [[acronyms]] in the dictionary file.
+# No options of its own.
+[rules.acronym-definition]
+enabled = true
+
+# Code blocks and tables: unclosed fences, fences without a language, empty table cells.
+[rules.code-table-integrity]
+enabled = true
+# Most consecutive empty cells allowed in one table row (default: 1).
+max_empty_run = 2
+
+# Phrases that only make sense with context the reader may not have ("see above", ...).
+[rules.context-clarity]
+enabled = true
+# Extra context-dependent references to report, added to the built-in list.
+extra_references = []
+# Extra vague instructions to report, added to the built-in list.
+extra_instructions = []
+
+# Sections that are (almost) the same as an earlier section, in any input file.
+[rules.duplicate-section]
+enabled = true
+# Sections shorter than this many characters are not compared.
+min_chars = 100
+# Report a section at least this similar to an earlier one (0.0 to 1.0; 0.9 = 90%).
+similarity = 0.9
+
+# Documents whose frontmatter date (updated / last_reviewed / version) is too old.
+[rules.freshness]
+enabled = true
+# Report a document last updated more than this many days ago.
+max_age_days = 365
+
+# YAML or TOML frontmatter with syntax errors or missing keys.
+[rules.frontmatter]
+enabled = true
+# Top-level keys every frontmatter must have, e.g. ["title", "updated"].
+required_keys = []
+
+# Level-1 or level-2 sections with many paragraphs but no subheadings.
+[rules.heading-content-alignment]
+enabled = true
+# Most paragraphs allowed in such a section.
+max_paragraphs = 5
+
+# Skipped heading levels (e.g. # followed by ###). No options of its own.
+[rules.heading-hierarchy]
+enabled = true
+
+# Links to files or anchors that do not exist. No options of its own.
+[rules.link-integrity]
+enabled = true
+
+# Visual noise: blank-line runs, repeated symbols ("!!!!"), large HTML comments.
+[rules.markup-noise]
+enabled = true
+# Most consecutive blank lines allowed (outside code blocks).
+max_blank_lines = 2
+# Report a run of this many identical symbols or more.
+min_symbol_run = 4
+# Most lines an HTML comment may span.
+max_comment_lines = 3
+
+# Paragraphs that are too long and lists nested too deeply.
+[rules.paragraph-nesting]
+enabled = true
+# Most characters allowed in one paragraph.
+max_paragraph_chars = 400
+# Deepest list nesting allowed.
+max_list_depth = 3
+
+# Wordy phrases, too many "など", and vague words.
+[rules.redundant-expression]
+enabled = true
+# Extra phrases to report, as "phrase" = "replacement" ("" means "remove it").
+# An entry with the same phrase as a built-in one replaces it.
+phrases = {}
+# Most "など" allowed in one sentence.
+max_nado = 1
+# Extra vague words to report, added to the built-in list.
+vague_words = []
+
+# Hard-coded secrets: API keys, tokens, passwords.
+[rules.secret-pattern]
+enabled = true
+# A match that contains any of these strings is not reported.
+allow = []
+
+# Sections that are too long or too short.
+[rules.section-size]
+enabled = true
+# Most estimated tokens allowed in a section body.
+max_tokens = 1000
+# Fewest non-blank lines a non-empty section body should have.
+min_lines = 3
+
+# Hard-to-read sentences.
+[rules.sentence-complexity]
+enabled = true
+# Most commas (、 ， ,) allowed in one sentence.
+max_commas = 3
+# Most characters allowed between the subject (は/が) and the end of the sentence.
+max_subject_distance = 50
+# Most passive forms allowed in one sentence.
+max_passives = 2
+# Report a chain of this many "の" or more.
+min_no_chain = 4
+
+# Sentences that are too long.
+[rules.sentence-lint]
+enabled = true
+# Most characters allowed in a Japanese sentence.
+max_chars = 100
+# Most words allowed in an English sentence.
+max_words = 30
+
+# Markdown syntax mistakes. No options of its own.
+[rules.syntax-lint]
+enabled = true
+
+# Inconsistent wording, using the [[terms]] of the dictionary.
+[rules.word-lint]
+enabled = true
+# Dictionary file, relative to this file. No default: without it, word-lint reports nothing.
+dictionary = "md-lint.dict.toml"

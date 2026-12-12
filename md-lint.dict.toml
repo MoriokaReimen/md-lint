@@ -1,0 +1,26 @@
+# md-lint dictionary
+#
+# Named by the `dictionary` option of [rules.word-lint] in md-lint.toml.
+# Both sections below are optional. No other keys are allowed.
+# Each term or acronym string can appear only once in the whole file.
+
+# Terms: word-lint reports every use of a variant, as "'<variant>' should be '<preferred>'".
+# Matching is case-sensitive.
+#
+#   preferred = the spelling to use (string)
+#   variants  = spellings to report (array of strings)
+[[terms]]
+preferred = "うんち"
+variants = ["うんこ"]
+
+# Acronyms: acronym-definition treats these as known and does not ask for a definition.
+# They add to the built-in list (API, JSON, URL, ...).
+#
+#   name      = 2 to 10 uppercase ASCII letters and digits, starting with a letter,
+#               with at least two letters (string)
+#   expansion = what it stands for; must not be empty (string)
+#
+# Example:
+# [[acronyms]]
+# name = "RAG"
+# expansion = "Retrieval-Augmented Generation"
