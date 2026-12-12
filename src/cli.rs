@@ -12,12 +12,16 @@ use crate::config::Config;
 use crate::finding::Severity;
 use crate::rules;
 use crate::runner::{self, Outcome, Settings};
+use crate::todo;
 
 /// The usage line printed by the usage error (spec `cui` FR-6) and at the top of the help.
 const USAGE: &str = "Usage: md-lint [OPTIONS] [PATH]...";
 
 /// The configuration file used when `--config` is not given (contract C-24).
 const DEFAULT_CONFIG: &str = "md-lint.toml";
+
+/// The TODO file written by `--todo` when `--todo-file` is not given (spec `todo-output` FR-1).
+const DEFAULT_TODO: &str = "todo.md";
 
 /// The command line of md-lint (spec `cui` FR-1).
 #[derive(Debug, Parser)]
@@ -90,7 +94,22 @@ async fn execute(args: Args) -> Result<ExitCode, String> {
     };
     settings.prepare()?;
     let outcome = runner::lint(&args.paths, Arc::new(settings)).await;
-    Ok(report(&outcome))
+    let code = report(&outcome);
+    write_todo(args.todo, args.todo_file, &outcome)?;
+    Ok(code)
+}
+
+/// Writes the TODO file when `--todo` or `--todo-file` asks for one (spec `todo-output`
+/// FR-1, FR-2, FR-9). `--todo-file` implies `--todo`.
+///
+/// # Errors
+/// Returns `<file>: <reason>` when the file cannot be written (FR-7).
+fn write_todo(todo: bool, todo_file: Option<String>, outcome: &Outcome) -> Result<(), String> {
+    let Some(file) = todo_file.or(todo.then(|| DEFAULT_TODO.to_string())) else {
+        return Ok(());
+    };
+    std::fs::write(&file, todo::render(&outcome.findings))
+        .map_err(|error| format!("{file}: {}", runner::io_reason(&error)))
 }
 
 /// Starts TUI mode (spec `cui` FR-8, spec `tui` FR-2).
