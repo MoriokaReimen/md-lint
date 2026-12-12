@@ -1,0 +1,218 @@
+//! The command-line layer: argument parsing, printing and exit codes (spec `cui`,
+//! contract C-3 to C-28). All process I/O of a lint run happens here and in [`crate::runner`].
+
+use std::io::{IsTerminal, Write};
+use std::path::Path;
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use clap::Parser;
+
+use crate::config::Config;
+use crate::finding::Severity;
+use crate::rules;
+use crate::runner::{self, Outcome, Settings};
+
+/// The usage line printed by the usage error (spec `cui` FR-6) and at the top of the help.
+const USAGE: &str = "Usage: md-lint [OPTIONS] [PATH]...";
+
+/// The configuration file used when `--config` is not given (contract C-24).
+const DEFAULT_CONFIG: &str = "md-lint.toml";
+
+/// The command line of md-lint (spec `cui` FR-1).
+#[derive(Debug, Parser)]
+#[command(name = "md-lint", version, about = None, long_about = None)]
+pub struct Args {
+    /// Configuration file (default: md-lint.toml in the current directory)
+    #[arg(long, value_name = "FILE")]
+    pub config: Option<String>,
+
+    /// Run only this rule; may be given more than once
+    #[arg(long = "rule", value_name = "RULE-ID")]
+    pub rules: Vec<String>,
+
+    /// Write the findings to todo.md as a task list
+    #[arg(long)]
+    pub todo: bool,
+
+    /// Write the task list to FILE instead of todo.md
+    #[arg(long, value_name = "FILE")]
+    pub todo_file: Option<String>,
+
+    /// Print every rule ID and exit
+    #[arg(long)]
+    pub list_rules: bool,
+
+    /// Open the terminal user interface
+    #[arg(long)]
+    pub tui: bool,
+
+    /// Files to lint, or directories to search for .md files
+    #[arg(value_name = "PATH")]
+    pub paths: Vec<String>,
+}
+
+/// Parses the process arguments and runs the selected mode: lint, rule list or TUI.
+/// Help, version and argument errors are handled by clap (exit code 0 or 2).
+///
+/// Returns the process exit code (contract C-19 to C-21).
+pub async fn run() -> ExitCode {
+    let args = Args::parse();
+    match execute(args).await {
+        Ok(code) => code,
+        Err(message) => {
+            eprintln!("md-lint: {message}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// Runs the mode `args` selects. An `Err` is a message to print after `md-lint: ` with
+/// exit code 2.
+async fn execute(args: Args) -> Result<ExitCode, String> {
+    if args.tui {
+        return run_tui();
+    }
+    let config = load_config(args.config.as_deref())?;
+    if args.list_rules {
+        print!("{}", rule_list(&config));
+        return Ok(ExitCode::SUCCESS);
+    }
+    if let Some(id) = args.rules.iter().find(|id| rules::find(id).is_none()) {
+        return Err(format!("unknown rule '{id}'"));
+    }
+    if args.paths.is_empty() {
+        return Err(format!("no input paths\n{USAGE}"));
+    }
+    let mut settings = Settings {
+        config,
+        only: args.rules,
+    };
+    settings.prepare()?;
+    let outcome = runner::lint(&args.paths, Arc::new(settings)).await;
+    Ok(report(&outcome))
+}
+
+/// Starts TUI mode (spec `cui` FR-8, spec `tui` FR-2).
+fn run_tui() -> Result<ExitCode, String> {
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return Err("--tui needs a terminal".to_string());
+    }
+    Err("--tui is not available yet".to_string())
+}
+
+/// Loads the configuration (contract C-24, C-25, C-27). `path` is the `--config` value.
+///
+/// # Errors
+/// Returns `<file>: <reason>` when a named file cannot be read and
+/// `<file>: invalid config: <detail>` when it is not a valid configuration.
+pub fn load_config(path: Option<&str>) -> Result<Config, String> {
+    let file = path.unwrap_or(DEFAULT_CONFIG);
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(error) if path.is_none() && error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Config::default());
+        }
+        Err(error) => return Err(format!("{file}: {}", runner::io_reason(&error))),
+    };
+    let mut config =
+        Config::parse(&text).map_err(|detail| format!("{file}: invalid config: {detail}"))?;
+    config.dir = Path::new(file)
+        .parent()
+        .unwrap_or(Path::new(""))
+        .to_path_buf();
+    Ok(config)
+}
+
+/// The `--list-rules` output: every rule ID on its own line, with ` (disabled)` after a
+/// rule the configuration disables (spec `cui` FR-4, FR-5).
+pub fn rule_list(config: &Config) -> String {
+    let line = |(id, rule): (&&str, &crate::config::RuleConfig)| {
+        let mark = if rule.enabled { "" } else { " (disabled)" };
+        format!("{id}{mark}\n")
+    };
+    config.rules.iter().map(line).collect()
+}
+
+/// The exit code of a run (contract C-19 to C-21).
+pub fn exit_code(outcome: &Outcome) -> u8 {
+    if !outcome.errors.is_empty() {
+        2
+    } else if outcome
+        .findings
+        .iter()
+        .any(|finding| finding.severity == Severity::Error)
+    {
+        1
+    } else {
+        0
+    }
+}
+
+/// Prints the findings to stdout and the runtime errors to stderr, and returns the exit code.
+fn report(outcome: &Outcome) -> ExitCode {
+    let mut stdout = std::io::stdout().lock();
+    for finding in &outcome.findings {
+        // A closed stdout (e.g. `md-lint | head`) must not turn into a panic.
+        let _ = writeln!(stdout, "{finding}");
+    }
+    for error in &outcome.errors {
+        eprintln!("md-lint: {error}");
+    }
+    ExitCode::from(exit_code(outcome))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::Document;
+
+    #[test]
+    fn fr_1_clap_definition_is_consistent() {
+        use clap::CommandFactory;
+        Args::command().debug_assert();
+    }
+
+    #[test]
+    fn fr_2_usage_line_matches_clap() {
+        use clap::CommandFactory;
+        let usage = Args::command().render_usage().to_string();
+        assert_eq!(usage, USAGE);
+    }
+
+    #[test]
+    fn fr_4_rule_list_is_every_id_in_order() {
+        let list = rule_list(&Config::default());
+        let lines: Vec<_> = list.lines().collect();
+        let ids: Vec<_> = rules::all().iter().map(|rule| rule.id()).collect();
+        assert_eq!(lines, ids);
+        assert!(list.ends_with('\n'));
+    }
+
+    #[test]
+    fn fr_5_rule_list_marks_disabled_rules() {
+        let config = Config::parse("[rules.secret-pattern]\nenabled = false\n").unwrap();
+        let list = rule_list(&config);
+        assert!(list.contains("\nsecret-pattern (disabled)\n"));
+        assert_eq!(list.matches("(disabled)").count(), 1);
+    }
+
+    #[test]
+    fn c_19_c_20_c_21_exit_code() {
+        let doc = Document::new(0, "a.md", "x\n");
+        let mut outcome = Outcome::default();
+        assert_eq!(exit_code(&outcome), 0);
+        outcome
+            .findings
+            .push(doc.finding(1, 1, Severity::Warning, "w"));
+        assert_eq!(exit_code(&outcome), 0);
+        outcome
+            .findings
+            .push(doc.finding(1, 1, Severity::Error, "e"));
+        assert_eq!(exit_code(&outcome), 1);
+        outcome
+            .errors
+            .push("nope.md: No such file or directory".to_string());
+        assert_eq!(exit_code(&outcome), 2);
+    }
+}
