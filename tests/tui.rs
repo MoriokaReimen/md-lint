@@ -1,6 +1,6 @@
 //! Integration tests for spec `tui`: the `--tui` checks that happen before the screen
 //! opens. Stdin and stdout are not terminals here, so the TUI itself never starts; its
-//! behaviour (AC-4 to AC-20, AC-22 to AC-33) is unit-tested in `src/tui/mod.rs`. AC-21 is a manual check.
+//! behaviour (AC-4 to AC-20, AC-22 to AC-36) is unit-tested in `src/tui/mod.rs`. AC-21 is a manual check.
 
 mod common;
 
@@ -73,5 +73,18 @@ fn ac_3_fr_6_invalid_dictionary_is_reported_before_the_screen_opens() {
     assert_eq!(
         sandbox.run(&["--tui"]),
         err("md-lint: md-lint.dict.toml: invalid dictionary: duplicate term 'A'\n")
+    );
+}
+
+#[test]
+fn ac_3_fr_6_invalid_acronym_is_reported_before_the_screen_opens() {
+    let sandbox = Sandbox::new("tui_ac_3_acronym");
+    sandbox.write(
+        "md-lint.dict.toml",
+        "[[acronyms]]\nname = \"Rag\"\nexpansion = \"x\"\n",
+    );
+    assert_eq!(
+        sandbox.run(&["--tui"]),
+        err("md-lint: md-lint.dict.toml: invalid dictionary: invalid acronym 'Rag'\n")
     );
 }

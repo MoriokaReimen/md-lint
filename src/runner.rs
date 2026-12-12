@@ -42,10 +42,11 @@ impl Settings {
     /// Returns the first rule's error message; the caller prints it as `md-lint: <message>`
     /// and exits with code 2 without linting.
     pub fn prepare(&mut self) -> Result<(), String> {
-        let dir = self.config.dir.clone();
+        // A snapshot, so a rule can read other rules' options while its own is edited.
+        let all = self.config.clone();
         for rule in self.active() {
             if let Some(config) = self.config.rules.get_mut(rule.id()) {
-                rule.prepare(config, &dir)?;
+                rule.prepare(config, &all)?;
             }
         }
         Ok(())

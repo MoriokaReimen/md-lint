@@ -1,12 +1,12 @@
 //! Rule `word-lint` (spec: `specs/word-lint/requirement.md`).
 
 use std::collections::HashSet;
-use std::path::Path;
 
 use toml::{Table, Value};
 
 use super::Rule;
-use crate::config::{OptionKind, OptionSpec, RuleConfig};
+use super::acronym_definition::is_acronym;
+use crate::config::{Config, OptionKind, OptionSpec, RuleConfig};
 use crate::document::Document;
 use crate::finding::{Finding, Severity};
 use crate::runner::io_reason;
@@ -29,7 +29,8 @@ pub struct Term {
 /// Returns the `<detail>` of `invalid dictionary: <detail>` when `text` is not valid TOML or
 /// breaks FR-2 (FR-6), `empty term` when a `preferred` or `variants` value is the empty
 /// string, and `duplicate term '<string>'` when a string appears more than once across all
-/// `preferred` and `variants` values (FR-7).
+/// `preferred` and `variants` values (FR-7). The `[[acronyms]]` entries are validated too
+/// (FR-8, FR-9), see [`parse_acronyms`].
 ///
 /// # Examples
 /// ```
@@ -39,23 +40,42 @@ pub struct Term {
 /// assert!(parse_dictionary("[[terms]]\npreferred = \"A\"\nvariants = [\"A\"]\n").is_err());
 /// ```
 pub fn parse_dictionary(text: &str) -> Result<Vec<Term>, String> {
+    parse(text).map(|(terms, _)| terms)
+}
+
+/// Parses and validates a whole dictionary (FR-2, FR-6 to FR-9): terms first, then acronyms.
+fn parse(text: &str) -> Result<(Vec<Term>, Vec<Acronym>), String> {
     let table: Table = text
         .parse()
         .map_err(|error: toml::de::Error| error.message().to_string())?;
-    if let Some(key) = table.keys().find(|key| *key != "terms") {
+    if let Some(key) = table
+        .keys()
+        .find(|key| !matches!(key.as_str(), "terms" | "acronyms"))
+    {
         return Err(format!("unknown key '{key}'"));
     }
-    let terms = match table.get("terms") {
-        None => Vec::new(),
+    let terms = entries(&table, "terms", parse_term)?;
+    check_strings(&terms)?;
+    let acronyms = entries(&table, "acronyms", parse_acronym)?;
+    check_acronyms(&acronyms)?;
+    Ok((terms, acronyms))
+}
+
+/// The array of tables `key` of the dictionary, each parsed by `parse_one`; empty when absent.
+fn entries<T>(
+    table: &Table,
+    key: &str,
+    parse_one: fn(&Value) -> Result<T, String>,
+) -> Result<Vec<T>, String> {
+    match table.get(key) {
+        None => Ok(Vec::new()),
         Some(value) => value
             .as_array()
-            .ok_or("'terms' must be an array of tables")?
+            .ok_or(format!("'{key}' must be an array of tables"))?
             .iter()
-            .map(parse_term)
-            .collect::<Result<Vec<_>, _>>()?,
-    };
-    check_strings(&terms)?;
-    Ok(terms)
+            .map(parse_one)
+            .collect(),
+    }
 }
 
 /// Parses one `[[terms]]` table: exactly the keys `preferred` and `variants` (FR-2).
@@ -87,6 +107,99 @@ fn parse_term(value: &Value) -> Result<Term, String> {
         preferred: preferred.to_string(),
         variants,
     })
+}
+
+/// One `[[acronyms]]` entry of the dictionary (FR-8). `word-lint` reports nothing for it;
+/// rule `acronym-definition` reads it (acronym-definition FR-4, FR-6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Acronym {
+    /// The acronym, e.g. `RAG` (acronym-definition FR-1).
+    pub name: String,
+    /// What the acronym stands for; not empty after trimming whitespace (FR-9).
+    pub expansion: String,
+}
+
+/// Parses the text of a dictionary file into its `[[acronyms]]` entries (FR-8), in file
+/// order. Pure: no I/O. A dictionary without an `acronyms` key has none.
+///
+/// The whole dictionary is validated as by [`parse_dictionary`], so both functions accept
+/// and reject the same texts with the same `<detail>`.
+///
+/// # Errors
+/// Returns the `<detail>` of `invalid dictionary: <detail>`: everything [`parse_dictionary`]
+/// returns, and for the first problem among the entries in file order (FR-9)
+/// `invalid acronym '<name>'`, `empty expansion for '<name>'` or `duplicate acronym '<name>'`.
+pub fn parse_acronyms(text: &str) -> Result<Vec<Acronym>, String> {
+    parse(text).map(|(_, acronyms)| acronyms)
+}
+
+/// Rejects, for the first problem in file order, a name that is not an acronym, an empty
+/// expansion and a repeated name (FR-9).
+fn check_acronyms(acronyms: &[Acronym]) -> Result<(), String> {
+    let mut seen = HashSet::new();
+    for acronym in acronyms {
+        let name = &acronym.name;
+        if !is_acronym(name) {
+            return Err(format!("invalid acronym '{name}'"));
+        }
+        if acronym.expansion.trim().is_empty() {
+            return Err(format!("empty expansion for '{name}'"));
+        }
+        if !seen.insert(name) {
+            return Err(format!("duplicate acronym '{name}'"));
+        }
+    }
+    Ok(())
+}
+
+/// Parses one `[[acronyms]]` table: exactly the string keys `name` and `expansion` (FR-8).
+fn parse_acronym(value: &Value) -> Result<Acronym, String> {
+    let table = value
+        .as_table()
+        .ok_or("'acronyms' must be an array of tables")?;
+    if let Some(key) = table
+        .keys()
+        .find(|key| !matches!(key.as_str(), "name" | "expansion"))
+    {
+        return Err(format!("unknown key 'acronyms.{key}'"));
+    }
+    let string = |key: &str| {
+        let value = table
+            .get(key)
+            .ok_or(format!("missing key 'acronyms.{key}'"))?;
+        let text = value
+            .as_str()
+            .ok_or(format!("'acronyms.{key}' must be a string"))?;
+        Ok::<_, String>(text.to_string())
+    };
+    Ok(Acronym {
+        name: string("name")?,
+        expansion: string("expansion")?,
+    })
+}
+
+/// Reads the dictionary file named by option `dictionary` of `word-lint` in `config`,
+/// relative to the configuration directory (FR-1), and parses it with `parse`
+/// ([`parse_dictionary`] or [`parse_acronyms`]). Shared with rule `acronym-definition`,
+/// which reads the same file (acronym-definition FR-6, FR-7).
+///
+/// Returns `Ok(None)` when the option is unset or empty.
+///
+/// # Errors
+/// `<path>: <reason>` when the file cannot be read (FR-5) and
+/// `<path>: invalid dictionary: <detail>` when `parse` rejects it (FR-6), where `<path>` is
+/// the option value as written.
+pub fn load<T>(config: &Config, parse: fn(&str) -> Result<T, String>) -> Result<Option<T>, String> {
+    let rule = config.rules.get("word-lint");
+    let dictionary = rule.map_or("", |rule| rule.string("dictionary"));
+    if dictionary.is_empty() {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(config.dir.join(dictionary))
+        .map_err(|error| format!("{dictionary}: {}", io_reason(&error)))?;
+    let parsed =
+        parse(&text).map_err(|detail| format!("{dictionary}: invalid dictionary: {detail}"))?;
+    Ok(Some(parsed))
 }
 
 /// Rejects an empty string and a string used more than once across all terms (FR-7).
@@ -190,18 +303,12 @@ impl Rule for WordLint {
         }]
     }
 
-    /// Loads the dictionary named by the `dictionary` option, relative to `config_dir`
-    /// (FR-1), and stores its `Vec<Term>`. Without the option nothing is loaded.
-    fn prepare(&self, config: &mut RuleConfig, config_dir: &Path) -> Result<(), String> {
-        let dictionary = config.string("dictionary").to_string();
-        if dictionary.is_empty() {
-            return Ok(());
+    /// Loads the dictionary (FR-1) with [`load`] and stores its `Vec<Term>`. Without the
+    /// option nothing is loaded.
+    fn prepare(&self, config: &mut RuleConfig, all: &Config) -> Result<(), String> {
+        if let Some(terms) = load(all, parse_dictionary)? {
+            config.set_data(terms);
         }
-        let text = std::fs::read_to_string(config_dir.join(&dictionary))
-            .map_err(|error| format!("{dictionary}: {}", io_reason(&error)))?;
-        let terms = parse_dictionary(&text)
-            .map_err(|detail| format!("{dictionary}: invalid dictionary: {detail}"))?;
-        config.set_data(terms);
         Ok(())
     }
 
@@ -396,6 +503,162 @@ mod tests {
             parse_dictionary("[[terms]]\npreferred = \"A\"\nvariants = [\"\"]\n"),
             Err("empty term".to_string())
         );
+    }
+
+    // ---- acronyms (FR-2, FR-8, FR-9) ----
+
+    fn acronym(name: &str, expansion: &str) -> Acronym {
+        Acronym {
+            name: name.to_string(),
+            expansion: expansion.to_string(),
+        }
+    }
+
+    /// A dictionary of one `[[acronyms]]` entry.
+    fn one_acronym(name: &str, expansion: &str) -> String {
+        format!("[[acronyms]]\nname = \"{name}\"\nexpansion = \"{expansion}\"\n")
+    }
+
+    /// Asserts that both parsers reject `text` with `detail` (FR-6, FR-9).
+    #[track_caller]
+    fn assert_invalid(text: &str, detail: &str) {
+        assert_eq!(parse_dictionary(text), Err(detail.to_string()));
+        assert_eq!(parse_acronyms(text), Err(detail.to_string()));
+    }
+
+    #[test]
+    fn fr_8_parses_acronyms_in_file_order() {
+        let text = "[[acronyms]]\nname = \"RAG\"\nexpansion = \"Retrieval-Augmented Generation\"\n\n[[acronyms]]\nname = \"AST\"\nexpansion = \"抽象構文木\"\n";
+        assert_eq!(
+            parse_acronyms(text),
+            Ok(vec![
+                acronym("RAG", "Retrieval-Augmented Generation"),
+                acronym("AST", "抽象構文木")
+            ])
+        );
+        assert_eq!(parse_dictionary(text), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn fr_2_fr_8_terms_and_acronyms_in_one_dictionary() {
+        let text = "[[terms]]\npreferred = \"サーバー\"\nvariants = [\"サーバ\"]\n[[acronyms]]\nname = \"RAG\"\nexpansion = \"検索拡張生成\"\n";
+        assert_eq!(parse_dictionary(text), Ok(server()));
+        assert_eq!(
+            parse_acronyms(text),
+            Ok(vec![acronym("RAG", "検索拡張生成")])
+        );
+    }
+
+    #[test]
+    fn fr_8_dictionary_without_acronyms_has_none() {
+        assert_eq!(parse_acronyms(""), Ok(Vec::new()));
+        assert_eq!(
+            parse_acronyms("[[terms]]\npreferred = \"A\"\nvariants = []\n"),
+            Ok(Vec::new())
+        );
+    }
+
+    #[test]
+    fn fr_8_accepts_crlf_and_no_trailing_newline() {
+        assert_eq!(
+            parse_acronyms("[[acronyms]]\r\nname = \"RAG\"\r\nexpansion = \"x\""),
+            Ok(vec![acronym("RAG", "x")])
+        );
+    }
+
+    #[test]
+    fn fr_8_rejects_missing_unknown_and_wrongly_typed_keys() {
+        for text in [
+            "[[acronyms]]\nname = \"RAG\"\n",
+            "[[acronyms]]\nexpansion = \"x\"\n",
+            "[[acronyms]]\nname = \"RAG\"\nexpansion = \"x\"\nnote = \"y\"\n",
+            "[[acronyms]]\nname = 1\nexpansion = \"x\"\n",
+            "[[acronyms]]\nname = \"RAG\"\nexpansion = [\"x\"]\n",
+            "acronyms = \"RAG\"\n",
+            "[acronyms]\nname = \"RAG\"\nexpansion = \"x\"\n",
+        ] {
+            assert!(parse_dictionary(text).is_err(), "{text}");
+            assert!(parse_acronyms(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn fr_8_invalid_terms_make_parse_acronyms_fail_too() {
+        let text = format!(
+            "[[terms]]\npreferred = \"A\"\nvariants = [\"A\"]\n{}",
+            one_acronym("RAG", "x")
+        );
+        assert_invalid(&text, "duplicate term 'A'");
+    }
+
+    #[test]
+    fn fr_9_accepts_names_that_are_acronyms() {
+        for name in ["AB", "RAG", "H2O", "AB12", "ABCDEFGHIJ"] {
+            assert_eq!(
+                parse_acronyms(&one_acronym(name, "x")),
+                Ok(vec![acronym(name, "x")]),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn fr_9_rejects_names_that_are_not_acronyms() {
+        for name in [
+            "R",
+            "Rag",
+            "rag",
+            "X11",
+            "2FA",
+            "ABCDEFGHIJK",
+            "",
+            "RA G",
+            "ＲＡＧ",
+            "U.S.",
+        ] {
+            assert_invalid(
+                &one_acronym(name, "x"),
+                &format!("invalid acronym '{name}'"),
+            );
+        }
+    }
+
+    #[test]
+    fn fr_9_rejects_empty_expansion() {
+        for expansion in ["", " ", "\\t \\n"] {
+            assert_invalid(&one_acronym("RAG", expansion), "empty expansion for 'RAG'");
+        }
+    }
+
+    #[test]
+    fn fr_9_rejects_duplicate_acronym() {
+        let text = format!("{}{}", one_acronym("RAG", "a"), one_acronym("RAG", "b"));
+        assert_invalid(&text, "duplicate acronym 'RAG'");
+    }
+
+    #[test]
+    fn fr_9_reports_the_first_problem_in_file_order() {
+        let text = [
+            one_acronym("RAG", "a"),
+            one_acronym("Rag", "b"),
+            one_acronym("RAG", "c"),
+        ]
+        .concat();
+        assert_invalid(&text, "invalid acronym 'Rag'");
+        let text = [
+            one_acronym("AST", " "),
+            one_acronym("R", "x"),
+            one_acronym("AST", "y"),
+        ]
+        .concat();
+        assert_invalid(&text, "empty expansion for 'AST'");
+        let text = [
+            one_acronym("AST", "x"),
+            one_acronym("AST", "y"),
+            one_acronym("R", "z"),
+        ]
+        .concat();
+        assert_invalid(&text, "duplicate acronym 'AST'");
     }
 
     // ---- check (FR-3, FR-4) ----

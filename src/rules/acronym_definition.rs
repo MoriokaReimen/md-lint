@@ -8,7 +8,8 @@ use regex::Regex;
 use unicode_normalization::UnicodeNormalization;
 
 use super::Rule;
-use crate::config::{OptionKind, OptionSpec, RuleConfig};
+use super::word_lint::{self, Acronym};
+use crate::config::{Config, RuleConfig};
 use crate::document::{Document, ProseBlock};
 use crate::finding::{Finding, Severity};
 
@@ -39,20 +40,21 @@ impl Rule for AcronymDefinition {
         "acronym-definition"
     }
 
-    fn options(&self) -> &'static [OptionSpec] {
-        &[OptionSpec {
-            name: "known",
-            kind: OptionKind::StringArray,
-            default: "[]",
-        }]
+    /// Loads the `[[acronyms]]` of word-lint's dictionary, whether or not `word-lint` is
+    /// active (spec FR-6, FR-7), and stores them as `Vec<Acronym>`.
+    fn prepare(&self, config: &mut RuleConfig, all: &Config) -> Result<(), String> {
+        if let Some(acronyms) = word_lint::load(all, word_lint::parse_acronyms)? {
+            config.set_data(acronyms);
+        }
+        Ok(())
     }
 
     fn check(&self, doc: &Document, config: &RuleConfig) -> Vec<Finding> {
-        let known = config.strings("known");
+        let known = config.data::<Vec<Acronym>>().map_or(&[][..], Vec::as_slice);
         let first = first_uses(doc);
         let mut findings: Vec<Finding> = first
             .iter()
-            .filter(|(name, (_, defined))| !defined && !is_known(name, &known))
+            .filter(|(name, (_, defined))| !defined && !is_known(name, known))
             .map(|(name, (offset, _))| {
                 let message = format!("acronym '{name}' is not defined at first use");
                 doc.finding_at(*offset, Severity::Warning, message)
@@ -90,9 +92,9 @@ fn first_uses(doc: &Document) -> FirstUses<'_> {
     first
 }
 
-/// Whether `name` is in the built-in list or in option `known` (spec FR-4).
-fn is_known(name: &str, known: &[String]) -> bool {
-    BUILT_IN.contains(&name) || known.iter().any(|item| item == name)
+/// Whether `name` is in the built-in list or among the dictionary acronyms (spec FR-4).
+fn is_known(name: &str, known: &[Acronym]) -> bool {
+    BUILT_IN.contains(&name) || known.iter().any(|item| item.name == name)
 }
 
 /// The FR-5 finding for `word` at file `offset`, when it writes an acronym of `first`
@@ -123,13 +125,17 @@ fn acronyms(text: &str) -> Vec<Range<usize>> {
         .collect()
 }
 
-/// Whether `word`, a whole run of ASCII letters and digits, is an acronym (spec FR-1).
-fn is_acronym(word: &str) -> bool {
+/// Whether `word` is an acronym (spec FR-1): 2 to 10 ASCII uppercase letters and digits,
+/// starting with a letter, with at least two uppercase letters. Also validates dictionary
+/// names (word-lint FR-9).
+pub(crate) fn is_acronym(word: &str) -> bool {
     let upper = word.bytes().filter(u8::is_ascii_uppercase).count();
     (2..=10).contains(&word.len())
         && upper >= 2
         && word.starts_with(|c: char| c.is_ascii_uppercase())
-        && !word.bytes().any(|b| b.is_ascii_lowercase())
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }
 
 /// Whether the acronym at byte `range` of `text` is defined there (spec FR-2): it is
@@ -152,6 +158,7 @@ mod tests {
     use crate::config::{Config, RuleConfig};
     use crate::document::Document;
     use crate::finding::Severity;
+    use crate::rules::word_lint::Acronym;
 
     /// Runs the rule on `markdown`; findings as `(line, column, message)` in position order.
     fn lint_with(markdown: &str, config: &RuleConfig) -> Vec<(usize, usize, String)> {
@@ -319,29 +326,63 @@ mod tests {
         );
     }
 
+    /// The rule's configuration with the dictionary acronyms `names` stored the way
+    /// `prepare` stores them (FR-6): a `Vec<Acronym>` of word-lint's dictionary.
+    fn with_dictionary(names: &[&str]) -> RuleConfig {
+        let mut config = RuleConfig::defaults(&AcronymDefinition);
+        let acronyms: Vec<Acronym> = names
+            .iter()
+            .map(|name| Acronym {
+                name: name.to_string(),
+                expansion: "x".to_string(),
+            })
+            .collect();
+        config.set_data(acronyms);
+        config
+    }
+
     #[test]
-    fn fr_4_known_adds_to_built_in_list() {
-        let config = Config::parse("[rules.acronym-definition]\nknown = [\"RAG\"]\n")
-            .expect("option `known` is declared");
-        let config = &config.rules["acronym-definition"];
+    fn fr_4_dictionary_acronyms_add_to_built_in_list() {
         assert_eq!(
-            lint_with("RAG and API and AST.\n", config),
+            lint_with("RAG and API and AST.\n", &with_dictionary(&["RAG"])),
             [undefined(1, 17, "AST")]
         );
     }
 
     #[test]
-    fn fr_4_known_defaults_to_empty_and_must_be_string_array() {
-        let config = RuleConfig::defaults(&AcronymDefinition);
+    fn fr_4_empty_dictionary_keeps_only_the_built_in_list() {
         assert_eq!(
-            config
-                .values
-                .get("known")
-                .map(ToString::to_string)
-                .as_deref(),
-            Some("[]")
+            lint_with("RAG and API.\n", &with_dictionary(&[])),
+            [undefined(1, 1, "RAG")]
         );
-        assert!(Config::parse("[rules.acronym-definition]\nknown = \"RAG\"\n").is_err());
+    }
+
+    #[test]
+    fn fr_4_dictionary_names_match_exactly() {
+        // A dictionary entry `AST` does not cover `ASTS`.
+        assert_eq!(
+            lint_with("AST and ASTS.\n", &with_dictionary(&["AST"])),
+            [undefined(1, 9, "ASTS")]
+        );
+    }
+
+    #[test]
+    fn fr_5_applies_to_dictionary_acronyms() {
+        // Literal reading: FR-4 exempts only FR-3, as for the built-in list.
+        assert_eq!(
+            lint_with("RAG is used. Rag too.\n", &with_dictionary(&["RAG"])),
+            [inconsistent((1, 14), "Rag", "RAG", 1)]
+        );
+    }
+
+    #[test]
+    fn fr_6_rule_has_no_options_and_known_is_an_unknown_key() {
+        assert!(AcronymDefinition.options().is_empty());
+        assert!(RuleConfig::defaults(&AcronymDefinition).values.is_empty());
+        assert_eq!(
+            Config::parse("[rules.acronym-definition]\nknown = [\"RAG\"]\n").err(),
+            Some("unknown key 'rules.acronym-definition.known'".to_string())
+        );
     }
 
     #[test]

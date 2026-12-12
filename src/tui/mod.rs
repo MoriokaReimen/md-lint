@@ -21,7 +21,8 @@ use toml_edit::DocumentMut;
 
 use crate::config::Config;
 use crate::finding::Severity;
-use crate::rules::word_lint::{Term, parse_dictionary};
+use crate::rules::acronym_definition::is_acronym;
+use crate::rules::word_lint::{Acronym, Term, parse_acronyms, parse_dictionary};
 use crate::rules::{self, Rule};
 use crate::runner::{self, Outcome, Settings, io_reason};
 use crate::todo;
@@ -43,6 +44,10 @@ enum InputKind {
     Preferred(Option<usize>),
     /// The variants of the term whose preferred spelling was just entered.
     Variants(Option<usize>, String),
+    /// The name of a new acronym, or of the acronym at this index (FR-56, FR-57).
+    Acronym(Option<usize>),
+    /// The expansion of the acronym whose name was just entered.
+    Expansion(Option<usize>, String),
 }
 
 /// An open text input: its purpose, the label before the text and the text itself. The
@@ -61,7 +66,7 @@ enum Modal {
     None,
     /// The prompt of FR-14.
     Quit,
-    /// The prompt of FR-25 for the selected term.
+    /// The prompt of FR-25 for the selected term, or of FR-58 for the selected acronym.
     Delete,
     /// A text input.
     Input(Input),
@@ -85,9 +90,10 @@ pub struct App {
     config: Config,
     /// The dictionary file relative to the configuration directory (FR-5).
     dictionary: String,
-    /// The dictionary being edited; mirrors `terms`.
+    /// The dictionary being edited; mirrors `terms` and `acronyms`.
     dictionary_doc: DocumentMut,
     terms: Vec<Term>,
+    acronyms: Vec<Acronym>,
     targets: Vec<String>,
     config_changed: bool,
     dictionary_changed: bool,
@@ -97,6 +103,9 @@ pub struct App {
     /// The selected option while the selection is in the right pane (FR-19).
     option: Option<usize>,
     term: usize,
+    acronym: usize,
+    /// True while the acronyms box of the Dictionary tab has the focus (FR-55).
+    acronym_focus: bool,
     scroll: usize,
     modal: Modal,
     status: String,
@@ -122,6 +131,35 @@ fn read_or_empty(path: &Path, shown: &str) -> Result<String, String> {
 fn write(path: &Path, shown: &str, text: &str) -> Result<(), String> {
     std::fs::write(path, text)
         .map_err(|error| format!("cannot save {shown}: {}", io_reason(&error)))
+}
+
+/// Stores `entry` in `entries` and the dictionary document: replaced at `index`, or
+/// appended and selected (FR-23, FR-24, FR-56, FR-57).
+fn put<T: edit::Entry>(
+    doc: &mut DocumentMut,
+    entries: &mut Vec<T>,
+    selected: &mut usize,
+    index: Option<usize>,
+    entry: T,
+) {
+    edit::put_entry(doc, entries, index, &entry);
+    match index.and_then(|index| entries.get_mut(index)) {
+        Some(slot) => *slot = entry,
+        None => {
+            *selected = entries.len();
+            entries.push(entry);
+        }
+    }
+}
+
+/// Removes the selected entry of `entries` from it and from the dictionary document, and
+/// keeps the selection in range (FR-25, FR-58).
+fn delete<T: edit::Entry>(doc: &mut DocumentMut, entries: &mut Vec<T>, selected: &mut usize) {
+    if *selected < entries.len() {
+        edit::remove_entry(doc, entries, *selected);
+        entries.remove(*selected);
+        *selected = (*selected).min(entries.len().saturating_sub(1));
+    }
 }
 
 /// The row that a move key selects from `index` in a list of `len` rows (FR-36, FR-37),
@@ -191,6 +229,7 @@ impl App {
         let text = read_or_empty(&self.dir.join(self.dictionary_shown()), name)?;
         let invalid = |detail: String| format!("{name}: invalid dictionary: {detail}");
         self.terms = parse_dictionary(&text).map_err(invalid)?;
+        self.acronyms = parse_acronyms(&text).map_err(invalid)?;
         self.dictionary_doc = text
             .parse()
             .map_err(|error: toml_edit::TomlError| invalid(error.message().to_string()))?;
@@ -293,6 +332,7 @@ impl App {
         match (self.tab, self.option.as_mut()) {
             (0, Some(option)) => (option, options),
             (0, None) => (&mut self.rule, rules::all().len()),
+            (1, _) if self.acronym_focus => (&mut self.acronym, self.acronyms.len()),
             (1, _) => (&mut self.term, self.terms.len()),
             _ => (&mut self.scroll, findings),
         }
@@ -363,16 +403,22 @@ impl App {
         }
     }
 
-    /// A key while the prompt of FR-25 is open.
+    /// A key while the prompt of FR-25 or FR-58 is open.
     fn delete_prompt_key(&mut self, code: KeyCode) {
         match code {
-            KeyCode::Char('y') if self.term < self.terms.len() => {
-                edit::remove_term(&mut self.dictionary_doc, &self.terms, self.term);
-                self.terms.remove(self.term);
-                self.term = self.term.min(self.terms.len().saturating_sub(1));
+            KeyCode::Char('y') if self.acronym_focus => {
+                delete(
+                    &mut self.dictionary_doc,
+                    &mut self.acronyms,
+                    &mut self.acronym,
+                );
                 self.dictionary_changed = true;
             }
-            KeyCode::Char('y' | 'n') | KeyCode::Esc => {}
+            KeyCode::Char('y') => {
+                delete(&mut self.dictionary_doc, &mut self.terms, &mut self.term);
+                self.dictionary_changed = true;
+            }
+            KeyCode::Char('n') | KeyCode::Esc => {}
             _ => self.modal = Modal::Delete,
         }
     }
@@ -400,6 +446,10 @@ impl App {
             InputKind::Preferred(index) => self.submit_preferred(*index, &input.text),
             InputKind::Variants(index, preferred) => self
                 .submit_variants(*index, preferred, &input.text)
+                .map(|()| Modal::None),
+            InputKind::Acronym(index) => self.submit_acronym(*index, &input.text),
+            InputKind::Expansion(index, name) => self
+                .submit_expansion(*index, name, &input.text)
                 .map(|()| Modal::None),
         };
         result.unwrap_or_else(|message| {
@@ -477,14 +527,60 @@ impl App {
             preferred: strings.remove(0),
             variants: strings,
         };
-        edit::put_term(&mut self.dictionary_doc, &self.terms, index, &term);
-        match index.and_then(|index| self.terms.get_mut(index)) {
-            Some(slot) => *slot = term,
-            None => {
-                self.term = self.terms.len();
-                self.terms.push(term);
-            }
+        put(
+            &mut self.dictionary_doc,
+            &mut self.terms,
+            &mut self.term,
+            index,
+            term,
+        );
+        self.dictionary_changed = true;
+        Ok(())
+    }
+
+    /// Accepts the trimmed acronym name and opens the expansion input (FR-56, FR-57, FR-59).
+    fn submit_acronym(&self, index: Option<usize>, text: &str) -> Result<Modal, String> {
+        let name = text.trim();
+        if !is_acronym(name) {
+            return Err(format!("invalid acronym '{name}'"));
         }
+        let mut others = self.acronyms.iter().enumerate();
+        if others.any(|(other, acronym)| Some(other) != index && acronym.name == name) {
+            return Err(format!("duplicate acronym '{name}'"));
+        }
+        let acronym = index.and_then(|index| self.acronyms.get(index));
+        Ok(Modal::Input(Input {
+            kind: InputKind::Expansion(index, name.to_string()),
+            label: "Expansion: ".to_string(),
+            text: acronym
+                .map(|acronym| acronym.expansion.clone())
+                .unwrap_or_default(),
+        }))
+    }
+
+    /// Stores the acronym with the trimmed expansion: replaced at `index`, or appended
+    /// (FR-56, FR-59).
+    fn submit_expansion(
+        &mut self,
+        index: Option<usize>,
+        name: &str,
+        text: &str,
+    ) -> Result<(), String> {
+        let expansion = text.trim();
+        if expansion.is_empty() {
+            return Err(format!("empty expansion for '{name}'"));
+        }
+        let acronym = Acronym {
+            name: name.to_string(),
+            expansion: expansion.to_string(),
+        };
+        put(
+            &mut self.dictionary_doc,
+            &mut self.acronyms,
+            &mut self.acronym,
+            index,
+            acronym,
+        );
         self.dictionary_changed = true;
         Ok(())
     }
@@ -492,15 +588,21 @@ impl App {
     /// A key while no input or prompt is open (FR-11), passed on to the tab otherwise.
     fn normal_key(&mut self, code: KeyCode) {
         match code {
-            KeyCode::Char(c @ '1'..='3') => self.tab = c as usize - '1' as usize,
-            KeyCode::Tab => self.tab = (self.tab + 1) % 3,
-            KeyCode::BackTab => self.tab = (self.tab + 2) % 3,
+            KeyCode::Char(c @ '1'..='3') => self.open_tab(c as usize - '1' as usize),
+            KeyCode::Tab => self.open_tab((self.tab + 1) % 3),
+            KeyCode::BackTab => self.open_tab((self.tab + 2) % 3),
             KeyCode::Char('q') => self.request_quit(),
             KeyCode::Char('?') => self.modal = Modal::Help,
             KeyCode::Char(':') => self.modal = Modal::Command(String::new()),
             _ if self.move_key(code) => {}
             _ => self.tab_key(code),
         }
+    }
+
+    /// Selects tab `tab`; the Dictionary tab opens with the terms box focused (FR-55).
+    fn open_tab(&mut self, tab: usize) {
+        self.tab = tab;
+        self.acronym_focus = false;
     }
 
     /// A key for the selected tab.
@@ -566,8 +668,38 @@ impl App {
         }
     }
 
-    /// A key in the Dictionary tab (FR-22 to FR-25).
+    /// A key in the Dictionary tab: box focus (FR-55), then the focused box.
     fn dictionary_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Char('h') | KeyCode::Left => self.acronym_focus = false,
+            KeyCode::Char('l') | KeyCode::Right => self.acronym_focus = true,
+            _ if self.acronym_focus => self.acronyms_key(code),
+            _ => self.terms_key(code),
+        }
+    }
+
+    /// A key in the acronyms box (FR-56 to FR-58).
+    fn acronyms_key(&mut self, code: KeyCode) {
+        let selected = self.acronyms.get(self.acronym);
+        let name = |index, text: &str| {
+            Modal::Input(Input {
+                kind: InputKind::Acronym(index),
+                label: "Acronym: ".to_string(),
+                text: text.to_string(),
+            })
+        };
+        match (code, selected) {
+            (KeyCode::Char('a'), _) => self.modal = name(None, ""),
+            (KeyCode::Char('e'), Some(acronym)) => {
+                self.modal = name(Some(self.acronym), &acronym.name);
+            }
+            (KeyCode::Char('d'), Some(_)) => self.modal = Modal::Delete,
+            _ => {}
+        }
+    }
+
+    /// A key in the terms box (FR-23 to FR-25).
+    fn terms_key(&mut self, code: KeyCode) {
         let selected = self.terms.get(self.term);
         let preferred = |index, text: &str| {
             Modal::Input(Input {
@@ -604,6 +736,11 @@ impl App {
             // The edited dictionary replaces the file that `prepare` would read.
             rule.values.remove("dictionary");
             rule.set_data(self.terms.clone());
+        }
+        if let Some(rule) = config.rules.get_mut("acronym-definition") {
+            // The same for the acronyms (acronym-definition FR-6): `prepare` loads nothing
+            // without word-lint's `dictionary` and keeps this data.
+            rule.set_data(self.acronyms.clone());
         }
         let mut settings = Settings {
             config,
@@ -1201,15 +1338,16 @@ mod tests {
     fn fr_21_names_the_expected_type() {
         let tmp = Tmp::new("fr_21");
         let mut app = tmp.app(&[]);
-        // acronym-definition, the first rule, has the option `known` (array of strings).
+        // frontmatter has the option `required_keys` (array of strings).
+        select_rule(&mut app, "frontmatter");
         press(&mut app, KeyCode::Enter);
-        assert_shows(&app, "known = []  (default)");
+        assert_shows(&app, "required_keys = []  (default)");
         press(&mut app, KeyCode::Enter);
         replace_text(&mut app, "5");
         press(&mut app, KeyCode::Enter);
         let status = status(&app);
         assert!(
-            status.contains("invalid value for known: expected array of strings"),
+            status.contains("invalid value for required_keys: expected array of strings"),
             "{status}"
         );
         assert!(app.input_open());
@@ -1293,7 +1431,12 @@ mod tests {
     fn ac_11_fr_18_rule_without_options() {
         let tmp = Tmp::new("ac_11");
         let mut app = tmp.app(&[]);
+        // acronym-definition, the first rule, has no options (acronym-definition FR-6).
+        assert_shows(&app, "No options.");
+        // The second rule, code-table-integrity, has options.
+        press(&mut app, KeyCode::Down);
         assert!(!shows(&app, "No options."));
+        press(&mut app, KeyCode::Up);
         select_rule(&mut app, "heading-hierarchy");
         assert_shows(&app, "No options.");
     }
@@ -1504,6 +1647,32 @@ mod tests {
             "a.md:3:1: warning: 'サーバ' should be 'サーバー' [word-lint]",
         );
         assert_eq!(tmp.read("md-lint.dict.toml"), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn fr_28_run_uses_the_unsaved_acronyms() {
+        let tmp = Tmp::new("fr_28_acronyms");
+        tmp.write("a.md", "# A\n\nRAGを使う。\n");
+        tmp.write(
+            "md-lint.toml",
+            "[rules.word-lint]\ndictionary = \"d.toml\"\n",
+        );
+        tmp.write("d.toml", "");
+        let mut app = tmp.app(&["a.md"]);
+        let finding = "a.md:3:1: warning: acronym 'RAG' is not defined at first use";
+        ch(&mut app, '3');
+        ch(&mut app, 'r');
+        finish_run(&mut app);
+        assert_shows(&app, finding);
+        ch(&mut app, '2');
+        ch(&mut app, 'l');
+        add_acronym(&mut app, "RAG", "x");
+        ch(&mut app, '3');
+        ch(&mut app, 'r');
+        finish_run(&mut app);
+        assert_shows(&app, "in 1 files");
+        assert!(!shows(&app, finding));
+        assert_eq!(tmp.read("d.toml").as_deref(), Some(""));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1871,7 +2040,10 @@ mod tests {
             "j/k move  Space toggle  s severity  l/Enter options  ? help  q quit",
         );
         ch(&mut app, '2');
-        hint(&app, "j/k move  a add  e edit  d delete  ? help  q quit");
+        hint(
+            &app,
+            "j/k move  h/l box  a add  e edit  d delete  ? help  q quit",
+        );
         ch(&mut app, '3');
         hint(&app, "j/k scroll  r run  t todo.md  ? help  q quit");
         ch(&mut app, '2');
@@ -2013,5 +2185,267 @@ mod tests {
         ch(&mut app, '?');
         ch(&mut app, '?');
         assert!(!shows(&app, "this help"));
+    }
+
+    // --- Acronyms (FR-6, FR-22, FR-36, FR-46, FR-51, FR-54 to FR-60) ---
+
+    const DICT_TERM_AND_RAG: &str = "[[terms]]\npreferred = \"A\"\nvariants = [\"a\"]\n\n[[acronyms]]\nname = \"RAG\"\nexpansion = \"x\"\n";
+
+    /// Adds the acronym `name` with `expansion` in the focused acronyms box (FR-56).
+    fn add_acronym(app: &mut App, name: &str, expansion: &str) {
+        ch(app, 'a');
+        type_text(app, name);
+        press(app, KeyCode::Enter);
+        type_text(app, expansion);
+        press(app, KeyCode::Enter);
+    }
+
+    #[track_caller]
+    fn assert_status(app: &App, text: &str) {
+        let status = status(app);
+        assert!(status.contains(text), "status {status:?} lacks {text:?}");
+    }
+
+    /// AC-34: from a fresh start, opens the acronyms box, adds `RAG` and saves.
+    fn ac_34_steps(tmp: &Tmp) -> App {
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '2');
+        assert_shows(&app, "Acronyms");
+        assert_shows(&app, "No acronyms.");
+        assert_shows(&app, "No terms.");
+        ch(&mut app, 'l');
+        assert_eq!(border_fg(&app, "Acronyms"), Color::Cyan);
+        assert_ne!(
+            border_fg(&app, "Dictionary: md-lint.dict.toml"),
+            Color::Cyan
+        );
+        add_acronym(&mut app, "RAG", "Retrieval-Augmented Generation");
+        assert_shows(&app, "RAG  Retrieval-Augmented Generation");
+        assert!(!shows(&app, "No acronyms."));
+        ctrl(&mut app, 's');
+        app
+    }
+
+    #[test]
+    fn ac_34_fr_54_fr_55_fr_56_fr_60_fr_33_add_an_acronym_and_save() {
+        let tmp = Tmp::new("ac_34");
+        let app = ac_34_steps(&tmp);
+        assert_eq!(
+            tmp.read("md-lint.dict.toml").as_deref(),
+            Some("[[acronyms]]\nname = \"RAG\"\nexpansion = \"Retrieval-Augmented Generation\"\n")
+        );
+        assert_eq!(
+            tmp.read("md-lint.toml").as_deref(),
+            Some("[rules.word-lint]\ndictionary = \"md-lint.dict.toml\"\n")
+        );
+        assert_status(&app, "saved md-lint.toml, md-lint.dict.toml");
+        assert!(!unsaved(&app), "{}", tab_bar(&app));
+    }
+
+    #[test]
+    fn ac_35_fr_59_invalid_duplicate_and_empty_acronym_inputs_are_refused() {
+        let tmp = Tmp::new("ac_35");
+        let mut app = ac_34_steps(&tmp);
+        ch(&mut app, 'a');
+        type_text(&mut app, "Rag");
+        press(&mut app, KeyCode::Enter);
+        assert_status(&app, "invalid acronym 'Rag'");
+        assert!(app.input_open());
+        assert_shows(&app, "Acronym: ");
+        replace_text(&mut app, "RAG");
+        press(&mut app, KeyCode::Enter);
+        assert_status(&app, "duplicate acronym 'RAG'");
+        assert!(app.input_open());
+        assert_shows(&app, "Acronym: ");
+        replace_text(&mut app, "AST");
+        press(&mut app, KeyCode::Enter);
+        assert_shows(&app, "Expansion: ");
+        ch(&mut app, ' ');
+        press(&mut app, KeyCode::Enter);
+        assert_status(&app, "empty expansion for 'AST'");
+        assert!(app.input_open());
+        assert_shows(&app, "Expansion: ");
+        assert!(!shows(&app, "AST  "));
+    }
+
+    #[test]
+    fn ac_36_fr_55_fr_57_fr_58_edit_and_delete_an_acronym() {
+        let tmp = Tmp::new("ac_36");
+        tmp.write("md-lint.dict.toml", DICT_TERM_AND_RAG);
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '2');
+        ch(&mut app, 'l');
+        ch(&mut app, 'e');
+        assert_shows(&app, "Acronym: RAG");
+        press(&mut app, KeyCode::Enter);
+        assert_shows(&app, "Expansion: x");
+        replace_text(&mut app, "検索拡張生成");
+        press(&mut app, KeyCode::Enter);
+        assert_shows(&app, "RAG  検索拡張生成");
+        assert_shows(&app, "A <- a");
+        ch(&mut app, 'd');
+        assert_shows(&app, "Delete acronym 'RAG'? (y/n)");
+        ch(&mut app, 'y');
+        assert_shows(&app, "No acronyms.");
+        assert_shows(&app, "A <- a");
+        ch(&mut app, 'h');
+        ch(&mut app, 'd');
+        assert_shows(&app, "Delete term 'A'? (y/n)");
+    }
+
+    #[test]
+    fn fr_55_terms_box_is_focused_first_and_arrows_switch_boxes() {
+        let tmp = Tmp::new("fr_55");
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '2');
+        assert_eq!(
+            border_fg(&app, "Dictionary: md-lint.dict.toml"),
+            Color::Cyan
+        );
+        assert_ne!(border_fg(&app, "Acronyms"), Color::Cyan);
+        press(&mut app, KeyCode::Right);
+        assert_eq!(border_fg(&app, "Acronyms"), Color::Cyan);
+        press(&mut app, KeyCode::Left);
+        assert_eq!(
+            border_fg(&app, "Dictionary: md-lint.dict.toml"),
+            Color::Cyan
+        );
+        // `a` in the terms box still adds a term (FR-23).
+        ch(&mut app, 'a');
+        assert_shows(&app, "Preferred: ");
+    }
+
+    #[test]
+    fn fr_55_fr_36_up_down_and_j_k_select_an_acronym() {
+        let tmp = Tmp::new("fr_55_select");
+        tmp.write(
+            "md-lint.dict.toml",
+            "[[acronyms]]\nname = \"RAG\"\nexpansion = \"x\"\n\n[[acronyms]]\nname = \"AST\"\nexpansion = \"y\"\n",
+        );
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '2');
+        ch(&mut app, 'l');
+        assert_selected(&app, "RAG  x");
+        ch(&mut app, 'j');
+        assert_selected(&app, "AST  y");
+        ch(&mut app, 'k');
+        assert_selected(&app, "RAG  x");
+        press(&mut app, KeyCode::Down);
+        ch(&mut app, 'd');
+        assert_shows(&app, "Delete acronym 'AST'? (y/n)");
+    }
+
+    #[test]
+    fn fr_56_acronym_and_expansion_are_trimmed() {
+        let tmp = Tmp::new("fr_56");
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '2');
+        ch(&mut app, 'l');
+        add_acronym(&mut app, " AST ", "  abstract syntax tree ");
+        assert!(!app.input_open());
+        assert_shows(&app, "AST  abstract syntax tree");
+        ctrl(&mut app, 's');
+        assert_eq!(
+            tmp.read("md-lint.dict.toml").as_deref(),
+            Some("[[acronyms]]\nname = \"AST\"\nexpansion = \"abstract syntax tree\"\n")
+        );
+    }
+
+    #[test]
+    fn fr_57_editing_an_acronym_may_keep_its_name() {
+        let tmp = Tmp::new("fr_57");
+        tmp.write("md-lint.dict.toml", DICT_TERM_AND_RAG);
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '2');
+        ch(&mut app, 'l');
+        ch(&mut app, 'e');
+        press(&mut app, KeyCode::Enter);
+        assert!(
+            !status(&app).contains("duplicate acronym"),
+            "{}",
+            status(&app)
+        );
+        assert_shows(&app, "Expansion: ");
+    }
+
+    #[test]
+    fn fr_58_n_and_esc_keep_the_acronym() {
+        let tmp = Tmp::new("fr_58");
+        tmp.write("md-lint.dict.toml", DICT_TERM_AND_RAG);
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '2');
+        ch(&mut app, 'l');
+        for key in [KeyCode::Char('n'), KeyCode::Esc] {
+            ch(&mut app, 'd');
+            assert_shows(&app, "Delete acronym 'RAG'? (y/n)");
+            press(&mut app, key);
+            assert!(!shows(&app, "Delete acronym 'RAG'? (y/n)"));
+            assert_shows(&app, "RAG  x");
+        }
+        assert!(!unsaved(&app), "{}", tab_bar(&app));
+    }
+
+    #[test]
+    fn fr_60_acronyms_are_saved_after_the_terms() {
+        let tmp = Tmp::new("fr_60");
+        tmp.write("md-lint.dict.toml", DICT_A);
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '2');
+        ch(&mut app, 'l');
+        add_acronym(&mut app, "RAG", "x");
+        ch(&mut app, 'h');
+        ch(&mut app, 'a');
+        type_text(&mut app, "B");
+        press(&mut app, KeyCode::Enter);
+        type_text(&mut app, "b");
+        press(&mut app, KeyCode::Enter);
+        ctrl(&mut app, 's');
+        let saved = tmp.read("md-lint.dict.toml").unwrap();
+        let last_term = saved
+            .rfind("[[terms]]")
+            .unwrap_or_else(|| panic!("{saved}"));
+        let first_acronym = saved
+            .find("[[acronyms]]")
+            .unwrap_or_else(|| panic!("{saved}"));
+        assert!(last_term < first_acronym, "{saved}");
+        assert!(saved.starts_with(DICT_A), "{saved}");
+        let terms = rules::word_lint::parse_dictionary(&saved).unwrap();
+        assert_eq!(
+            terms
+                .iter()
+                .map(|t| t.preferred.as_str())
+                .collect::<Vec<_>>(),
+            ["A", "B"]
+        );
+        assert_eq!(
+            rules::word_lint::parse_acronyms(&saved),
+            Ok(vec![rules::word_lint::Acronym {
+                name: "RAG".to_string(),
+                expansion: "x".to_string()
+            }])
+        );
+    }
+
+    #[test]
+    fn fr_6_invalid_acronym_dictionary_is_an_error() {
+        let tmp = Tmp::new("fr_6_acronym");
+        tmp.write(
+            "md-lint.dict.toml",
+            "[[acronyms]]\nname = \"RAG\"\nexpansion = \"\"\n",
+        );
+        let error = App::new(None, &tmp.0, Vec::new()).err();
+        assert_eq!(
+            error.as_deref(),
+            Some("md-lint.dict.toml: invalid dictionary: empty expansion for 'RAG'")
+        );
+    }
+
+    #[test]
+    fn fr_51_help_popup_names_panes_and_entries() {
+        let tmp = Tmp::new("fr_51_entries");
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '?');
+        assert_shows(&app, "h/l              leave/enter pane");
+        assert_shows(&app, "a/e/d            add/edit/delete entry");
     }
 }

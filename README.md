@@ -13,7 +13,7 @@ Typical problems are broken structure, badly sized sections and token-wasting ma
 - Files are linted in parallel. Output order is always the same as in a sequential run.
 - Each rule can be configured in a TOML file (`md-lint.toml`).
 - Optional TODO output: writes all findings to a Markdown task list.
-- A terminal UI for editing the configuration and the terminology dictionary and for running lint.
+- A terminal UI for editing the configuration and the dictionary (terms and acronyms) and for running lint.
 
 ## Installation
 
@@ -145,9 +145,9 @@ dictionary = "dict.toml"
 
 An unknown rule, an unknown key or a value of the wrong type is an error (exit code 2).
 
-### Terminology dictionary
+### Dictionary
 
-The `word-lint` rule reads a TOML dictionary. Its `dictionary` path is relative to the directory of the configuration file. Without a dictionary, the rule reports nothing.
+The dictionary is a TOML file named by the `dictionary` option of `word-lint`. Its path is relative to the directory of the configuration file. It holds terms (`[[terms]]`) and acronyms (`[[acronyms]]`); both are optional.
 
 ```toml
 [[terms]]
@@ -157,9 +157,17 @@ variants = ["サーバ"]
 [[terms]]
 preferred = "GitHub"
 variants = ["Github", "github"]
+
+[[acronyms]]
+name = "RAG"
+expansion = "Retrieval-Augmented Generation"
 ```
 
-Each use of a variant is reported, for example `'サーバ' should be 'サーバー'`. Matching is case-sensitive. Each string can appear only once in the whole dictionary.
+`word-lint` reports each use of a variant, for example `'サーバ' should be 'サーバー'`. Matching is case-sensitive. Each term string can appear only once in the whole dictionary. Without a dictionary, `word-lint` reports nothing.
+
+`acronym-definition` does not ask for a definition of the acronyms listed under `[[acronyms]]`. These add to its built-in list (`API`, `JSON`, `URL` and others). The rule has no options of its own. It reads the dictionary even when `word-lint` is disabled or not selected with `--rule`. Each `name` must be 2 to 10 uppercase ASCII letters and digits, start with a letter and contain at least two letters. Each name can appear only once, and `expansion` must not be empty.
+
+A dictionary that is missing or invalid is an error (exit code 2).
 
 ## TODO output
 
@@ -181,7 +189,7 @@ With `--todo` or `--todo-file`, md-lint also writes the findings as a Markdown t
 | Tab | Keys |
 |---|---|
 | `[1] Rules` | `Up`/`Down` select a rule, `Space` toggles it, `s` cycles its severity through `default`, `error` and `warning`. `Enter` moves to its options, where `Enter` edits an option, `x` resets it to the default and `Esc` goes back. |
-| `[2] Dictionary` | `a` adds a term, `e` edits the selected term, `d` deletes it. Separate variants with `,` or `、`. |
+| `[2] Dictionary` | The terms box is on the left and the acronyms box on the right. `h`/`Left` and `l`/`Right` switch between them. In the focused box, `a` adds an entry, `e` edits the selected entry and `d` deletes it. Separate variants with `,` or `、`. |
 | `[3] Lint` | `r` lints the given paths with the current settings, saved or not. `Up`/`Down` scroll the results. `t` writes the results to `todo.md`. |
 
 Global keys: `1`, `2`, `3`, `Tab` and `Shift+Tab` switch tabs. `Ctrl+S` saves. `Esc` closes an input. `q` or `Ctrl+C` quits; with unsaved changes, md-lint asks whether to save first. Saving keeps the comments and key order of the configuration file.
