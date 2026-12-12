@@ -115,6 +115,7 @@ pub fn check_documents(docs: &[Document], settings: &Settings) -> Vec<Finding> {
 /// Lists the Markdown files under `dir` (contract C-5) as displayed paths (contract C-6),
 /// unsorted. `shown` is the displayed path of `dir`. A directory that cannot be read gives
 /// an error entry under its own displayed path; the walk goes on with the others.
+/// Symbolic links to directories are not followed, so a link cycle cannot repeat files.
 fn walk(dir: &Path, shown: &str, targets: &mut Vec<(String, Result<String, String>)>) {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -129,7 +130,7 @@ fn walk(dir: &Path, shown: &str, targets: &mut Vec<(String, Result<String, Strin
             continue;
         }
         let shown = format!("{shown}/{name}");
-        if entry.path().is_dir() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             walk(&entry.path(), &shown, targets);
         } else if name.ends_with(".md") {
             targets.push((shown.clone(), Ok(shown)));
