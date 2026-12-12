@@ -9,6 +9,7 @@
 
 mod draw;
 mod edit;
+mod help;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -2447,5 +2448,168 @@ mod tests {
         ch(&mut app, '?');
         assert_shows(&app, "h/l              leave/enter pane");
         assert_shows(&app, "a/e/d            add/edit/delete entry");
+    }
+
+    // --- Help box (FR-61 to FR-65) ---
+
+    /// The box whose top border starts with `┌<title>`: its top row and the columns of
+    /// its left and right border.
+    fn find_box(lines: &[Vec<char>], title: &str) -> Option<(usize, usize, usize)> {
+        let title: Vec<char> = format!("┌{title}").chars().collect();
+        lines.iter().enumerate().find_map(|(row, line)| {
+            let left = line
+                .windows(title.len())
+                .position(|w| w == title.as_slice())?;
+            let right = left + line[left..].iter().position(|c| *c == '┐')?;
+            Some((row, left, right))
+        })
+    }
+
+    fn screen_chars(app: &App) -> Vec<Vec<char>> {
+        screen(app)
+            .iter()
+            .map(|line| line.chars().collect())
+            .collect()
+    }
+
+    /// The bottom row of the box at `(row, left)`.
+    fn box_bottom(lines: &[Vec<char>], row: usize, left: usize) -> usize {
+        (row + 1..lines.len())
+            .find(|r| lines[*r].get(left) == Some(&'└'))
+            .unwrap_or_else(|| panic!("box at row {row} has no bottom"))
+    }
+
+    /// The rows inside the `Help` box, each trimmed, without empty rows.
+    fn help_lines(app: &App) -> Vec<String> {
+        let lines = screen_chars(app);
+        let (row, left, right) = find_box(&lines, "Help")
+            .unwrap_or_else(|| panic!("no Help box:\n{}", screen(app).join("\n")));
+        let inside = |line: &Vec<char>| {
+            let text: String = line.iter().take(right).skip(left + 1).collect();
+            text.trim().to_string()
+        };
+        lines[row + 1..box_bottom(&lines, row, left)]
+            .iter()
+            .map(inside)
+            .filter(|text| !text.is_empty())
+            .collect()
+    }
+
+    /// The text inside the Help box, its lines trimmed and joined with single spaces (AC-37).
+    fn help_text(app: &App) -> String {
+        help_lines(app).join(" ")
+    }
+
+    #[test]
+    fn ac_37_fr_61_fr_62_help_box_below_the_options_box() {
+        let tmp = Tmp::new("ac_37");
+        let mut app = tmp.app(&[]);
+        select_rule(&mut app, "section-size");
+        let lines = screen_chars(&app);
+        let options = find_box(&lines, "Options: section-size");
+        let help = find_box(&lines, "Help");
+        let (Some((o_row, o_left, o_right)), Some((h_row, h_left, h_right))) = (options, help)
+        else {
+            panic!("boxes missing:\n{}", screen(&app).join("\n"));
+        };
+        assert!(h_row > o_row, "Help box is not below the Options box");
+        assert_eq!(
+            (h_left, h_right),
+            (o_left, o_right),
+            "not in the same column"
+        );
+        assert!(o_left > 0, "Options box is not in the right column");
+        assert_eq!(help_text(&app), "Sections that are too long or too short.");
+    }
+
+    #[test]
+    fn fr_61_options_box_fits_its_lines_and_help_takes_the_rest() {
+        let tmp = Tmp::new("fr_61");
+        let mut app = tmp.app(&[]);
+        for (id, rows) in [
+            ("heading-hierarchy", 1),
+            ("section-size", 2),
+            ("markup-noise", 3),
+        ] {
+            press(&mut app, KeyCode::Home);
+            select_rule(&mut app, id);
+            let lines = screen_chars(&app);
+            let (o_row, o_left, _) = find_box(&lines, &format!("Options: {id}")).unwrap();
+            let (h_row, h_left, _) = find_box(&lines, "Help").unwrap();
+            assert_eq!(box_bottom(&lines, o_row, o_left), o_row + rows + 1, "{id}");
+            assert_eq!(
+                h_row,
+                o_row + rows + 2,
+                "{id}: Help box right below Options"
+            );
+            // Rows 22 and 23 are the key-hint and status lines (FR-9).
+            assert_eq!(
+                box_bottom(&lines, h_row, h_left),
+                21,
+                "{id}: Help box to the bottom"
+            );
+        }
+    }
+
+    #[test]
+    fn fr_61_help_text_wraps_at_word_boundaries() {
+        let tmp = Tmp::new("fr_61_wrap");
+        let mut app = tmp.app(&[]);
+        select_rule(&mut app, "word-lint");
+        ch(&mut app, 'l');
+        let lines = help_lines(&app);
+        assert!(lines.len() > 3, "{lines:?}");
+        assert!(
+            lines.iter().all(|line| line.chars().count() <= 36),
+            "{lines:?}"
+        );
+        assert_eq!(
+            lines.join(" "),
+            "Dictionary file, relative to the configuration file. When empty, word-lint \
+             reports nothing. Type: string  Default: \"\" Example: dictionary = \
+             \"md-lint.dict.toml\""
+        );
+    }
+
+    #[test]
+    fn ac_38_fr_63_help_box_explains_the_selected_option() {
+        let tmp = Tmp::new("ac_38");
+        let mut app = tmp.app(&[]);
+        select_rule(&mut app, "section-size");
+        ch(&mut app, 'l');
+        assert_eq!(
+            help_text(&app),
+            "Most estimated tokens allowed in a section body. Type: integer  Default: 1000 \
+             Example: max_tokens = 2000"
+        );
+        assert_shows(&app, "Type: integer  Default: 1000");
+        assert_shows(&app, "Example: max_tokens = 2000");
+        ch(&mut app, 'j');
+        assert_shows(&app, "Example: min_lines = 1");
+        ch(&mut app, 'h');
+        assert_eq!(help_text(&app), "Sections that are too long or too short.");
+    }
+
+    #[test]
+    fn ac_39_fr_62_help_box_for_a_rule_without_options() {
+        let tmp = Tmp::new("ac_39");
+        let mut app = tmp.app(&[]);
+        select_rule(&mut app, "heading-hierarchy");
+        assert_shows(&app, "No options.");
+        assert_eq!(
+            help_text(&app),
+            "Skipped heading levels, such as # followed by ###."
+        );
+    }
+
+    #[test]
+    fn ac_40_fr_63_help_box_for_a_float_option() {
+        let tmp = Tmp::new("ac_40");
+        let mut app = tmp.app(&[]);
+        select_rule(&mut app, "duplicate-section");
+        ch(&mut app, 'l');
+        ch(&mut app, 'j');
+        assert_shows(&app, "Type: float  Default: 0.9");
+        assert_shows(&app, "Example: similarity = 0.8");
     }
 }
