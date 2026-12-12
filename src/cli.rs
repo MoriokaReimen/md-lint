@@ -5,14 +5,17 @@ use std::io::{IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use clap::Parser;
+use ratatui::crossterm::event::{self, Event, KeyEventKind};
 
 use crate::config::Config;
 use crate::finding::Severity;
 use crate::rules;
 use crate::runner::{self, Outcome, Settings};
 use crate::todo;
+use crate::tui::App;
 
 /// The usage line printed by the usage error (spec `cui` FR-6) and at the top of the help.
 const USAGE: &str = "Usage: md-lint [OPTIONS] [PATH]...";
@@ -75,7 +78,7 @@ pub async fn run() -> ExitCode {
 /// exit code 2.
 async fn execute(args: Args) -> Result<ExitCode, String> {
     if args.tui {
-        return run_tui();
+        return run_tui(args);
     }
     let config = load_config(args.config.as_deref())?;
     if args.list_rules {
@@ -112,12 +115,55 @@ fn write_todo(todo: bool, todo_file: Option<String>, outcome: &Outcome) -> Resul
         .map_err(|error| format!("{file}: {}", runner::io_reason(&error)))
 }
 
-/// Starts TUI mode (spec `cui` FR-8, spec `tui` FR-2).
-fn run_tui() -> Result<ExitCode, String> {
+/// The first option on the command line that `--tui` cannot be combined with (spec `tui`
+/// FR-3): `--rule`, `--todo` or `--todo-file`, also in the `--option=value` form.
+fn tui_conflict(args: impl Iterator<Item = String>) -> Option<String> {
+    args.take_while(|arg| arg != "--")
+        .filter_map(|arg| arg.split('=').next().map(str::to_string))
+        .find(|arg| matches!(arg.as_str(), "--rule" | "--todo" | "--todo-file"))
+}
+
+/// Runs TUI mode (spec `cui` FR-8, spec `tui` FR-1 to FR-8) and returns exit code 0
+/// after the user quits.
+///
+/// # Errors
+/// Returns the message of FR-3, of an invalid configuration or dictionary (FR-6), of
+/// FR-2, or of a terminal I/O failure, in that order of checks.
+fn run_tui(args: Args) -> Result<ExitCode, String> {
+    if !args.rules.is_empty() || args.todo || args.todo_file.is_some() {
+        let option = tui_conflict(std::env::args().skip(1)).unwrap_or_default();
+        return Err(format!("--tui cannot be combined with {option}"));
+    }
+    let mut app = App::new(args.config.as_deref(), Path::new(""), args.paths)?;
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         return Err("--tui needs a terminal".to_string());
     }
-    Err("--tui is not available yet".to_string())
+    // `init` enters the alternate screen and raw mode and installs a panic hook that
+    // restores the terminal (FR-7).
+    let mut terminal = ratatui::init();
+    let result = tui_loop(&mut terminal, &mut app);
+    ratatui::restore();
+    result
+        .map(|()| ExitCode::SUCCESS)
+        .map_err(|error| runner::io_reason(&error))
+}
+
+/// Draws the TUI and feeds it key presses until the user quits. The short poll timeout
+/// lets a finished lint run show up without a key press (spec `tui` FR-28).
+fn tui_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Result<()> {
+    while app.is_running() {
+        app.poll();
+        terminal.draw(|frame| app.draw(frame))?;
+        if !event::poll(Duration::from_millis(100))? {
+            continue;
+        }
+        if let Event::Key(key) = event::read()?
+            && key.kind != KeyEventKind::Release
+        {
+            app.handle_key(key);
+        }
+    }
+    Ok(())
 }
 
 /// Loads the configuration (contract C-24, C-25, C-27). `path` is the `--config` value.
@@ -214,6 +260,14 @@ mod tests {
         let list = rule_list(&config);
         assert!(list.contains("\nsecret-pattern (disabled)\n"));
         assert_eq!(list.matches("(disabled)").count(), 1);
+    }
+
+    #[test]
+    fn tui_fr_3_first_conflicting_option() {
+        let conflict = |args: &[&str]| tui_conflict(args.iter().map(|arg| arg.to_string()));
+        let first = conflict(&["--todo-file=t.md", "--tui", "--rule", "x", "--todo"]);
+        assert_eq!(first.as_deref(), Some("--todo-file"));
+        assert_eq!(conflict(&["--tui", "--", "--todo"]), None);
     }
 
     #[test]

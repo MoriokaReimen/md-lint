@@ -1,6 +1,6 @@
 //! Finds the input files and lints them in parallel (contract C-3 to C-7, C-34 to C-38).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tokio::sync::Semaphore;
@@ -140,9 +140,9 @@ fn walk(dir: &Path, shown: &str, targets: &mut Vec<(String, Result<String, Strin
 
 /// Expands one PATH argument into the files to lint, or the runtime error for it. Files
 /// and errors found in a directory are in byte-wise order of their displayed path
-/// (contract C-7).
-fn expand_path(path: &str) -> Vec<Result<String, String>> {
-    let metadata = match std::fs::metadata(path) {
+/// (contract C-7). `path` is looked up under `base` but displayed without it.
+fn expand_path(base: &Path, path: &str) -> Vec<Result<String, String>> {
+    let metadata = match std::fs::metadata(base.join(path)) {
         Ok(metadata) => metadata,
         Err(error) => return vec![Err(format!("{path}: {}", io_reason(&error)))],
     };
@@ -154,19 +154,23 @@ fn expand_path(path: &str) -> Vec<Result<String, String>> {
         trimmed => trimmed,
     };
     let mut targets = Vec::new();
-    walk(Path::new(path), shown.trim_end_matches('/'), &mut targets);
+    walk(&base.join(path), shown.trim_end_matches('/'), &mut targets);
     targets.sort_by(|a, b| a.0.cmp(&b.0));
     targets.into_iter().map(|(_, target)| target).collect()
 }
 
 /// Expands the PATH arguments in command-line order (contract C-7).
-fn expand(paths: &[String]) -> Vec<Result<String, String>> {
-    paths.iter().flat_map(|path| expand_path(path)).collect()
+fn expand(base: &Path, paths: &[String]) -> Vec<Result<String, String>> {
+    paths
+        .iter()
+        .flat_map(|path| expand_path(base, path))
+        .collect()
 }
 
 /// Reads and lints one target. At most as many targets as the semaphore has permits are
 /// in progress at once (contract C-36).
 async fn lint_target(
+    base: PathBuf,
     index: usize,
     target: Result<String, String>,
     settings: Arc<Settings>,
@@ -178,7 +182,7 @@ async fn lint_target(
         .acquire()
         .await
         .map_err(|error| format!("{path}: {error}"))?;
-    let bytes = tokio::fs::read(&path)
+    let bytes = tokio::fs::read(base.join(&path))
         .await
         .map_err(|error| format!("{path}: {}", io_reason(&error)))?;
     let text = String::from_utf8(bytes).map_err(|_| format!("{path}: invalid UTF-8"))?;
@@ -197,13 +201,20 @@ async fn lint_target(
 /// results are collected in lint order, so the outcome does not depend on scheduling
 /// (contract C-38).
 pub async fn lint(paths: &[String], settings: Arc<Settings>) -> Outcome {
+    lint_in(Path::new(""), paths, settings).await
+}
+
+/// [`lint`] with every PATH looked up under `base` (empty for the current directory).
+/// Paths in findings and error messages stay as given, without `base` (spec `tui` FR-28).
+pub async fn lint_in(base: &Path, paths: &[String], settings: Arc<Settings>) -> Outcome {
     let parallelism = std::thread::available_parallelism().map_or(1, usize::from);
     let permits = Arc::new(Semaphore::new(parallelism));
-    let tasks: Vec<_> = expand(paths)
+    let tasks: Vec<_> = expand(base, paths)
         .into_iter()
         .enumerate()
         .map(|(index, target)| {
             tokio::spawn(lint_target(
+                base.to_path_buf(),
                 index,
                 target,
                 settings.clone(),
