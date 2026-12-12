@@ -13,19 +13,9 @@ regex = "1"
 serde_yaml_ng = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "sync"] }
 toml = "0.9"
-serde_json = "1"
 unicode-normalization = "0.1"
 ratatui = "0.30.2"
 toml_edit = "0.25.21"
 
 [dev-dependencies]
-
-# Crates reserved for rule features that are still stubs; each entry is removed
-# when its rule lands, and the whole table once every rule is implemented.
-[package.metadata.cargo-machete]
-ignored = ["chrono", "percent-encoding", "regex", "serde_yaml_ng", "unicode-normalization", "serde_json"]
-
-# Temporary, with the machete list above: silences cargo's own unused-dependency lint
-# for the reserved crates until every rule is implemented.
-[lints.cargo]
-unused_dependencies = "allow"
+serde_json = "1"
