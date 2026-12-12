@@ -1,0 +1,1535 @@
+//! The interactive terminal mode `md-lint --tui` (spec `tui`): the state of the three tabs
+//! (Rules, Dictionary, Lint), driven by key events and drawn with `ratatui`.
+//!
+//! [`App`] never touches the real terminal: the event loop in [`crate::cli`] feeds it key
+//! events and a frame to draw on, so tests drive it with a `TestBackend`.
+//!
+//! The configuration and the dictionary are held as `toml_edit` documents and edited in
+//! place, so that saving keeps comments and untouched keys (FR-34).
+
+mod draw;
+mod edit;
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use ratatui::Frame;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use tokio::sync::oneshot;
+use toml_edit::DocumentMut;
+
+use crate::config::Config;
+use crate::finding::Severity;
+use crate::rules::word_lint::{Term, parse_dictionary};
+use crate::rules::{self, Rule};
+use crate::runner::{self, Outcome, Settings, io_reason};
+use crate::todo;
+
+/// The configuration file used when `--config` is not given (FR-4).
+const DEFAULT_CONFIG: &str = "md-lint.toml";
+
+/// The dictionary file used when the `dictionary` option is unset (FR-5).
+const DEFAULT_DICTIONARY: &str = "md-lint.dict.toml";
+
+/// The prompt of FR-14.
+const QUIT_PROMPT: &str = "Unsaved changes. Save before quitting? (y/n/Esc)";
+
+/// What a text input is for.
+enum InputKind {
+    /// The value of the selected option (FR-20).
+    Option,
+    /// The preferred spelling of a new term, or of the term at this index (FR-23, FR-24).
+    Preferred(Option<usize>),
+    /// The variants of the term whose preferred spelling was just entered.
+    Variants(Option<usize>, String),
+}
+
+/// An open text input: its purpose, the label before the text and the text itself. The
+/// cursor is always at the end of the text.
+struct Input {
+    kind: InputKind,
+    label: String,
+    text: String,
+}
+
+/// What is open on top of the tab.
+#[derive(Default)]
+enum Modal {
+    /// Nothing.
+    #[default]
+    None,
+    /// The prompt of FR-14.
+    Quit,
+    /// The prompt of FR-25 for the selected term.
+    Delete,
+    /// A text input.
+    Input(Input),
+}
+
+/// The whole state of the TUI: the configuration and dictionary being edited, the selected
+/// tab and rows, an open text input or prompt, the status line and the last lint run.
+#[derive(Default)]
+pub struct App {
+    /// The current directory; every file is resolved against it.
+    dir: PathBuf,
+    /// The configuration file as shown (FR-4).
+    config_file: String,
+    /// The configuration being edited.
+    doc: DocumentMut,
+    /// `doc` parsed; refreshed after every edit.
+    config: Config,
+    /// The dictionary file relative to the configuration directory (FR-5).
+    dictionary: String,
+    /// The dictionary being edited; mirrors `terms`.
+    dictionary_doc: DocumentMut,
+    terms: Vec<Term>,
+    targets: Vec<String>,
+    config_changed: bool,
+    dictionary_changed: bool,
+    /// 0 Rules, 1 Dictionary, 2 Lint.
+    tab: usize,
+    rule: usize,
+    /// The selected option while the selection is in the right pane (FR-19).
+    option: Option<usize>,
+    term: usize,
+    scroll: usize,
+    modal: Modal,
+    status: String,
+    /// The lint run in flight (FR-28).
+    run: Option<oneshot::Receiver<Outcome>>,
+    /// The last finished lint run (FR-29).
+    outcome: Option<Outcome>,
+    quit: bool,
+}
+
+/// Reads a file that may not exist yet: a missing file gives the empty text (FR-4, FR-5).
+fn read_or_empty(path: &Path, shown: &str) -> Result<String, String> {
+    use std::io::ErrorKind::{IsADirectory, NotFound};
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        // AC-20 taken literally: a directory in place of the file does not stop the start.
+        Err(error) if matches!(error.kind(), NotFound | IsADirectory) => Ok(String::new()),
+        Err(error) => Err(format!("{shown}: {}", io_reason(&error))),
+    }
+}
+
+/// Writes a file on save; the error is the status line of FR-35.
+fn write(path: &Path, shown: &str, text: &str) -> Result<(), String> {
+    std::fs::write(path, text)
+        .map_err(|error| format!("cannot save {shown}: {}", io_reason(&error)))
+}
+
+/// The row after (`down`) or before `index` in a list of `len` rows.
+fn step(index: usize, len: usize, down: bool) -> usize {
+    if down {
+        (index + 1).min(len.saturating_sub(1))
+    } else {
+        index.saturating_sub(1)
+    }
+}
+
+impl App {
+    /// Loads the configuration and the dictionary and returns the TUI in its start state:
+    /// Rules tab, first rule selected, no unsaved changes (spec `tui` FR-1, FR-4 to FR-6).
+    ///
+    /// - `config`: the `--config` value; `None` means `md-lint.toml` (FR-4).
+    /// - `dir`: the current directory. Every relative path (configuration, dictionary, lint
+    ///   targets, `todo.md`) is resolved against it, but shown and written to the screen
+    ///   without it, exactly as on the command line.
+    /// - `targets`: the PATH arguments; an empty list means `.` (FR-1).
+    ///
+    /// A configuration or dictionary file that does not exist is not an error: the TUI
+    /// starts with defaults or an empty dictionary (FR-4, FR-5).
+    ///
+    /// # Errors
+    /// Returns the text printed after `md-lint: ` on stderr when the configuration or the
+    /// dictionary is invalid (FR-6), e.g. `md-lint.toml: invalid config: unknown rule 'nope'`.
+    pub fn new(config: Option<&str>, dir: &Path, targets: Vec<String>) -> Result<App, String> {
+        let mut app = App {
+            dir: dir.to_path_buf(),
+            config_file: config.unwrap_or(DEFAULT_CONFIG).to_string(),
+            targets,
+            ..App::default()
+        };
+        if app.targets.is_empty() {
+            app.targets.push(".".to_string());
+        }
+        app.load_config()?;
+        let named = app.config.rules.get("word-lint");
+        app.dictionary = match named.map(|rule| rule.string("dictionary")) {
+            Some("") | None => DEFAULT_DICTIONARY.to_string(),
+            Some(name) => name.to_string(),
+        };
+        app.load_dictionary()?;
+        Ok(app)
+    }
+
+    /// Reads the configuration file (FR-4). Errors read as in a lint run (FR-6).
+    fn load_config(&mut self) -> Result<(), String> {
+        let file = &self.config_file;
+        let text = read_or_empty(&self.dir.join(file), file)?;
+        let invalid = |detail: String| format!("{file}: invalid config: {detail}");
+        self.config = Config::parse(&text).map_err(invalid)?;
+        self.doc = text
+            .parse()
+            .map_err(|error: toml_edit::TomlError| invalid(error.message().to_string()))?;
+        Ok(())
+    }
+
+    /// Reads the dictionary file (FR-5). Errors name the file as a lint run does (FR-6).
+    fn load_dictionary(&mut self) -> Result<(), String> {
+        let name = &self.dictionary;
+        let text = read_or_empty(&self.dir.join(self.dictionary_shown()), name)?;
+        let invalid = |detail: String| format!("{name}: invalid dictionary: {detail}");
+        self.terms = parse_dictionary(&text).map_err(invalid)?;
+        self.dictionary_doc = text
+            .parse()
+            .map_err(|error: toml_edit::TomlError| invalid(error.message().to_string()))?;
+        Ok(())
+    }
+
+    /// The directory of the configuration file; empty when it is the current directory.
+    fn config_dir(&self) -> &Path {
+        Path::new(&self.config_file)
+            .parent()
+            .unwrap_or(Path::new(""))
+    }
+
+    /// The dictionary file as shown: next to the configuration file (FR-5, FR-22).
+    fn dictionary_shown(&self) -> String {
+        let path = self.config_dir().join(&self.dictionary);
+        path.to_string_lossy().into_owned()
+    }
+
+    /// True while there are unsaved changes (FR-9).
+    fn unsaved(&self) -> bool {
+        self.config_changed || self.dictionary_changed
+    }
+
+    /// The rule selected in the Rules tab.
+    fn selected_rule(&self) -> &'static dyn Rule {
+        // `rule` only moves through `step`, which keeps it below the number of rules.
+        rules::all()[self.rule]
+    }
+
+    /// The current value of option `name` of the selected rule in TOML syntax (FR-18).
+    fn option_value(&self, name: &str) -> String {
+        let rule = self.config.rules.get(self.selected_rule().id());
+        let value = rule.and_then(|rule| rule.values.get(name));
+        value.map(ToString::to_string).unwrap_or_default()
+    }
+
+    /// Sets or removes (`None`: back to the default) a key of rule `id` (FR-34).
+    fn set(&mut self, id: &str, key: &str, value: Option<toml_edit::Value>) {
+        edit::set_key(&mut self.doc, id, key, value);
+        self.refresh();
+        self.config_changed = true;
+    }
+
+    /// Re-parses the edited configuration. Edits only write validated values, so the
+    /// parse succeeds; if it ever did not, the previous settings stay in use.
+    fn refresh(&mut self) {
+        if let Ok(config) = Config::parse(&self.doc.to_string()) {
+            self.config = config;
+        }
+    }
+
+    /// Applies one key press to the state (FR-11 to FR-31). `r` in the Lint tab spawns the
+    /// lint run on the current tokio runtime (FR-28); [`App::poll`] picks up its result.
+    ///
+    /// # Panics
+    /// `r` in the Lint tab panics when called outside a tokio runtime.
+    pub fn handle_key(&mut self, key: KeyEvent) {
+        self.status.clear();
+        let control = key.modifiers.contains(KeyModifiers::CONTROL);
+        match std::mem::take(&mut self.modal) {
+            // FR-12: Ctrl+S and Ctrl+C do not work while this prompt is open.
+            Modal::Quit => self.quit_prompt_key(key.code),
+            modal if control => {
+                self.modal = modal;
+                self.control_key(key.code);
+            }
+            Modal::Delete => self.delete_prompt_key(key.code),
+            Modal::Input(input) => self.modal = self.input_key(input, key.code),
+            Modal::None => self.normal_key(key.code),
+        }
+    }
+
+    /// `Ctrl+S` and `Ctrl+C` (FR-12).
+    fn control_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Char('s') => {
+                self.save();
+            }
+            KeyCode::Char('c') => self.request_quit(),
+            _ => {}
+        }
+    }
+
+    /// Quits, or asks first when there are unsaved changes (FR-14). An open input is
+    /// closed by the prompt.
+    fn request_quit(&mut self) {
+        if self.unsaved() {
+            self.modal = Modal::Quit;
+        } else {
+            self.quit = true;
+        }
+    }
+
+    /// A key while the prompt of FR-14 is open.
+    fn quit_prompt_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Char('y') => self.quit = self.save(),
+            KeyCode::Char('n') => self.quit = true,
+            KeyCode::Esc => {}
+            _ => self.modal = Modal::Quit,
+        }
+    }
+
+    /// A key while the prompt of FR-25 is open.
+    fn delete_prompt_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Char('y') if self.term < self.terms.len() => {
+                edit::remove_term(&mut self.dictionary_doc, &self.terms, self.term);
+                self.terms.remove(self.term);
+                self.term = self.term.min(self.terms.len().saturating_sub(1));
+                self.dictionary_changed = true;
+            }
+            KeyCode::Char('y' | 'n') | KeyCode::Esc => {}
+            _ => self.modal = Modal::Delete,
+        }
+    }
+
+    /// A key while a text input is open; returns what is open afterwards. `Backspace`
+    /// deletes the last character (the spec names no editing keys).
+    fn input_key(&mut self, mut input: Input, code: KeyCode) -> Modal {
+        match code {
+            KeyCode::Esc => return Modal::None,
+            KeyCode::Enter => return self.submit(input),
+            KeyCode::Backspace => {
+                input.text.pop();
+            }
+            KeyCode::Char(c) => input.text.push(c),
+            _ => {}
+        }
+        Modal::Input(input)
+    }
+
+    /// `Enter` in a text input: applies it, or keeps it open with the reason in the
+    /// status line (FR-21, FR-26).
+    fn submit(&mut self, input: Input) -> Modal {
+        let result = match &input.kind {
+            InputKind::Option => self.submit_option(&input.text).map(|()| Modal::None),
+            InputKind::Preferred(index) => self.submit_preferred(*index, &input.text),
+            InputKind::Variants(index, preferred) => self
+                .submit_variants(*index, preferred, &input.text)
+                .map(|()| Modal::None),
+        };
+        result.unwrap_or_else(|message| {
+            self.status = message;
+            Modal::Input(input)
+        })
+    }
+
+    /// Applies `text` as the value of the selected option (FR-20). A value equal to the
+    /// default removes the key (FR-34).
+    fn submit_option(&mut self, text: &str) -> Result<(), String> {
+        let rule = self.selected_rule();
+        let Some(spec) = rule.options().get(self.option.unwrap_or(0)) else {
+            return Ok(());
+        };
+        let typed = format!("v = {text}")
+            .parse::<toml::Table>()
+            .ok()
+            .and_then(|mut table| table.remove("v"))
+            .filter(|value| spec.kind.accepts(value));
+        let (Some(typed), Ok(value)) = (typed, text.trim().parse::<toml_edit::Value>()) else {
+            let expected = spec.kind.name();
+            return Err(format!(
+                "invalid value for {}: expected {expected}",
+                spec.name
+            ));
+        };
+        let value = (typed != spec.default_value()).then_some(value);
+        self.set(rule.id(), spec.name, value);
+        Ok(())
+    }
+
+    /// Rejects a string of `strings` that is used by another term or twice in `strings`
+    /// (FR-26). `skip` is the term being edited.
+    fn check_duplicates(&self, skip: Option<usize>, strings: &[String]) -> Result<(), String> {
+        let others = self.terms.iter().enumerate();
+        let others = others.filter(|(index, _)| Some(*index) != skip);
+        let mut seen: HashSet<&String> = others
+            .flat_map(|(_, term)| std::iter::once(&term.preferred).chain(&term.variants))
+            .collect();
+        match strings.iter().find(|string| !seen.insert(string)) {
+            Some(string) => Err(format!("duplicate term '{string}'")),
+            None => Ok(()),
+        }
+    }
+
+    /// Accepts the preferred spelling and opens the variants input (FR-23, FR-24).
+    fn submit_preferred(&self, index: Option<usize>, text: &str) -> Result<Modal, String> {
+        if text.is_empty() {
+            return Err("preferred term cannot be empty".to_string());
+        }
+        self.check_duplicates(index, &[text.to_string()])?;
+        let term = index.and_then(|index| self.terms.get(index));
+        Ok(Modal::Input(Input {
+            kind: InputKind::Variants(index, text.to_string()),
+            label: "Variants (comma-separated): ".to_string(),
+            text: term
+                .map(|term| term.variants.join(", "))
+                .unwrap_or_default(),
+        }))
+    }
+
+    /// Splits the variants and stores the term: replaced at `index`, or appended (FR-23).
+    fn submit_variants(
+        &mut self,
+        index: Option<usize>,
+        preferred: &str,
+        text: &str,
+    ) -> Result<(), String> {
+        let parts = text.split([',', '、']).map(str::trim);
+        let mut strings = vec![preferred.to_string()];
+        strings.extend(parts.filter(|part| !part.is_empty()).map(str::to_string));
+        self.check_duplicates(index, &strings)?;
+        let term = Term {
+            preferred: strings.remove(0),
+            variants: strings,
+        };
+        edit::put_term(&mut self.dictionary_doc, &self.terms, index, &term);
+        match index.and_then(|index| self.terms.get_mut(index)) {
+            Some(slot) => *slot = term,
+            None => {
+                self.term = self.terms.len();
+                self.terms.push(term);
+            }
+        }
+        self.dictionary_changed = true;
+        Ok(())
+    }
+
+    /// A key while no input or prompt is open (FR-11), passed on to the tab otherwise.
+    fn normal_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Char(c @ '1'..='3') => self.tab = c as usize - '1' as usize,
+            KeyCode::Tab => self.tab = (self.tab + 1) % 3,
+            KeyCode::BackTab => self.tab = (self.tab + 2) % 3,
+            KeyCode::Char('q') => self.request_quit(),
+            _ => self.tab_key(code),
+        }
+    }
+
+    /// A key for the selected tab.
+    fn tab_key(&mut self, code: KeyCode) {
+        match self.tab {
+            0 if self.option.is_some() => self.options_key(code),
+            0 => self.rules_key(code),
+            1 => self.dictionary_key(code),
+            _ => self.lint_key(code),
+        }
+    }
+
+    /// A key in the left pane of the Rules tab (FR-15 to FR-17, FR-19).
+    fn rules_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Up | KeyCode::Down => {
+                self.rule = step(self.rule, rules::all().len(), code == KeyCode::Down);
+            }
+            KeyCode::Char(' ') => self.toggle_enabled(),
+            KeyCode::Char('s') => self.cycle_severity(),
+            // A rule without options has nothing to select in the right pane.
+            KeyCode::Enter if !self.selected_rule().options().is_empty() => self.option = Some(0),
+            _ => {}
+        }
+    }
+
+    /// Toggles `enabled` of the selected rule (FR-16); `true` is the default.
+    fn toggle_enabled(&mut self) {
+        let id = self.selected_rule().id();
+        let enabled = self.config.rules.get(id).is_some_and(|rule| rule.enabled);
+        self.set(id, "enabled", enabled.then(|| false.into()));
+    }
+
+    /// Moves `severity` of the selected rule to the next of default, error, warning (FR-17).
+    fn cycle_severity(&mut self) {
+        let id = self.selected_rule().id();
+        let next = match self.config.rules.get(id).and_then(|rule| rule.severity) {
+            None => Some(Severity::Error),
+            Some(Severity::Error) => Some(Severity::Warning),
+            Some(Severity::Warning) => None,
+        };
+        self.set(id, "severity", next.map(|next| next.as_str().into()));
+    }
+
+    /// A key in the right pane of the Rules tab (FR-19, FR-20).
+    fn options_key(&mut self, code: KeyCode) {
+        let rule = self.selected_rule();
+        let index = self.option.unwrap_or(0);
+        let Some(spec) = rule.options().get(index) else {
+            return self.option = None;
+        };
+        match code {
+            KeyCode::Up | KeyCode::Down => {
+                self.option = Some(step(index, rule.options().len(), code == KeyCode::Down));
+            }
+            KeyCode::Esc => self.option = None,
+            KeyCode::Char('x') if edit::is_set(&self.doc, rule.id(), spec.name) => {
+                self.set(rule.id(), spec.name, None);
+            }
+            KeyCode::Enter => {
+                self.modal = Modal::Input(Input {
+                    kind: InputKind::Option,
+                    label: format!("{} = ", spec.name),
+                    text: self.option_value(spec.name),
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// A key in the Dictionary tab (FR-22 to FR-25).
+    fn dictionary_key(&mut self, code: KeyCode) {
+        let selected = self.terms.get(self.term);
+        let preferred = |index, text: &str| {
+            Modal::Input(Input {
+                kind: InputKind::Preferred(index),
+                label: "Preferred: ".to_string(),
+                text: text.to_string(),
+            })
+        };
+        match (code, selected) {
+            (KeyCode::Up | KeyCode::Down, _) => {
+                self.term = step(self.term, self.terms.len(), code == KeyCode::Down);
+            }
+            (KeyCode::Char('a'), _) => self.modal = preferred(None, ""),
+            (KeyCode::Char('e'), Some(term)) => {
+                self.modal = preferred(Some(self.term), &term.preferred);
+            }
+            (KeyCode::Char('d'), Some(_)) => self.modal = Modal::Delete,
+            _ => {}
+        }
+    }
+
+    /// A key in the Lint tab (FR-28, FR-29, FR-31).
+    fn lint_key(&mut self, code: KeyCode) {
+        let findings = self.outcome.as_ref().map_or(0, |run| run.findings.len());
+        match code {
+            KeyCode::Up | KeyCode::Down => {
+                self.scroll = step(self.scroll, findings, code == KeyCode::Down);
+            }
+            KeyCode::Char('r') => self.run_lint(),
+            KeyCode::Char('t') => self.write_todo(),
+            _ => {}
+        }
+    }
+
+    /// Starts a lint run on the targets with the edited configuration and dictionary,
+    /// saved or not (FR-28). A run already in flight is dropped.
+    fn run_lint(&mut self) {
+        let mut config = self.config.clone();
+        config.dir = self.dir.join(self.config_dir());
+        if let Some(rule) = config.rules.get_mut("word-lint") {
+            // The edited dictionary replaces the file that `prepare` would read.
+            rule.values.remove("dictionary");
+            rule.set_data(self.terms.clone());
+        }
+        let mut settings = Settings {
+            config,
+            only: Vec::new(),
+        };
+        if let Err(message) = settings.prepare() {
+            self.status = format!("md-lint: {message}");
+            return;
+        }
+        let (sender, receiver) = oneshot::channel();
+        let (dir, targets) = (self.dir.clone(), self.targets.clone());
+        tokio::spawn(async move {
+            // The receiver is gone when the TUI has quit or started a newer run.
+            let _ = sender.send(runner::lint_in(&dir, &targets, Arc::new(settings)).await);
+        });
+        self.run = Some(receiver);
+    }
+
+    /// Writes the findings of the last run to `todo.md` (FR-31).
+    fn write_todo(&mut self) {
+        let Some(outcome) = &self.outcome else {
+            self.status = "no lint results yet".to_string();
+            return;
+        };
+        let written = std::fs::write(self.dir.join("todo.md"), todo::render(&outcome.findings));
+        self.status = match written {
+            Ok(()) => "wrote todo.md".to_string(),
+            Err(error) => format!("md-lint: todo.md: {}", io_reason(&error)),
+        };
+    }
+
+    /// Saves the configuration and, when it changed, the dictionary (FR-32 to FR-35).
+    /// Returns whether everything was written; the status line says what happened.
+    fn save(&mut self) -> bool {
+        let mut doc = self.doc.clone();
+        let named = edit::is_set(&doc, "word-lint", "dictionary");
+        if self.dictionary_changed && !named {
+            // FR-33: name the dictionary file that was used because the option was unset.
+            let name = self.dictionary.as_str().into();
+            edit::set_key(&mut doc, "word-lint", "dictionary", Some(name));
+        }
+        let mut saved = self.config_file.clone();
+        let text = doc.to_string();
+        if let Err(message) = write(&self.dir.join(&saved), &saved, &text) {
+            self.status = message;
+            return false;
+        }
+        self.doc = doc;
+        self.refresh();
+        self.config_changed = false;
+        if self.dictionary_changed {
+            let shown = self.dictionary_shown();
+            let text = self.dictionary_doc.to_string();
+            if let Err(message) = write(&self.dir.join(&shown), &shown, &text) {
+                self.status = message;
+                return false;
+            }
+            self.dictionary_changed = false;
+            saved = format!("{saved}, {shown}");
+        }
+        self.status = format!("saved {saved}");
+        true
+    }
+
+    /// Picks up the result of a finished lint run without blocking (FR-28 to FR-30). Does
+    /// nothing while no run is in flight or the run has not finished. The event loop calls
+    /// it on every tick.
+    pub fn poll(&mut self) {
+        let Some(receiver) = &mut self.run else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(outcome) => {
+                if !outcome.errors.is_empty() {
+                    // FR-30: the status line is one line, so the messages are joined.
+                    let line = |error: &String| format!("md-lint: {error}");
+                    let lines: Vec<_> = outcome.errors.iter().map(line).collect();
+                    self.status = lines.join("; ");
+                }
+                self.scroll = 0;
+                self.outcome = Some(outcome);
+                self.run = None;
+            }
+            Err(oneshot::error::TryRecvError::Empty) => {}
+            Err(oneshot::error::TryRecvError::Closed) => {
+                self.run = None;
+                self.status = "md-lint: lint run failed".to_string();
+            }
+        }
+    }
+
+    /// Draws the screen: the tab bar on the first line, the status line on the last, the
+    /// selected tab between them, or only the "too small" message below 80x24 (FR-9, FR-10).
+    pub fn draw(&self, frame: &mut Frame) {
+        draw::draw(self, frame);
+    }
+
+    /// False once the user has quit (FR-11, FR-12, FR-14); the event loop then exits.
+    pub fn is_running(&self) -> bool {
+        !self.quit
+    }
+
+    /// True while a text input (FR-20, FR-23, FR-24) is open. A `y/n` prompt (FR-14, FR-25)
+    /// is not a text input.
+    pub fn input_open(&self) -> bool {
+        matches!(self.modal, Modal::Input(_))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::buffer::CellWidth;
+    use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+
+    use super::*;
+    use crate::rules;
+    use crate::runner::{self, Settings};
+    use crate::todo;
+
+    const TAB_BAR: &str = "[1] Rules  [2] Dictionary  [3] Lint";
+    const A_BAD: &str = "# A\n### B\n";
+    const A_FINDING: &str = "a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]";
+    const DICT_A: &str = "[[terms]]\npreferred = \"A\"\nvariants = [\"a\"]\n";
+
+    /// A temporary directory unique to one test; removed on drop.
+    struct Tmp(PathBuf);
+
+    impl Tmp {
+        fn new(name: &str) -> Tmp {
+            let dir =
+                std::env::temp_dir().join(format!("md-lint-tui-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Tmp(dir)
+        }
+
+        fn write(&self, file: &str, content: &str) -> &Tmp {
+            std::fs::write(self.0.join(file), content).unwrap();
+            self
+        }
+
+        fn read(&self, file: &str) -> Option<String> {
+            std::fs::read_to_string(self.0.join(file)).ok()
+        }
+
+        /// The TUI started in this directory without `--config`.
+        fn app(&self, targets: &[&str]) -> App {
+            let targets = targets.iter().map(|target| target.to_string()).collect();
+            App::new(None, &self.0, targets).unwrap()
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn press(app: &mut App, code: KeyCode) {
+        app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    fn ch(app: &mut App, c: char) {
+        press(app, KeyCode::Char(c));
+    }
+
+    fn ctrl(app: &mut App, c: char) {
+        app.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
+    }
+
+    fn type_text(app: &mut App, text: &str) {
+        text.chars().for_each(|c| ch(app, c));
+    }
+
+    /// Replaces the text of the open input. The spec names no editing keys; this assumes
+    /// the cursor starts at the end of the text and `Backspace` deletes the character
+    /// before it (and does nothing on an empty input).
+    fn replace_text(app: &mut App, text: &str) {
+        (0..40).for_each(|_| press(app, KeyCode::Backspace));
+        type_text(app, text);
+    }
+
+    /// Presses `Down` from the first rule until `id` is selected (FR-15: byte-wise order).
+    fn select_rule(app: &mut App, id: &str) {
+        let index = rules::all()
+            .iter()
+            .position(|rule| rule.id() == id)
+            .unwrap();
+        (0..index).for_each(|_| press(app, KeyCode::Down));
+    }
+
+    /// The screen lines of a `width` x `height` terminal, without trailing spaces. The cell
+    /// after a double-width character is skipped, as a real terminal does.
+    fn screen_sized(app: &App, width: u16, height: u16) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let line = |cells: &[ratatui::buffer::Cell]| {
+            let mut text = String::new();
+            let mut skip: u16 = 0;
+            for cell in cells {
+                if skip == 0 {
+                    text.push_str(cell.symbol());
+                }
+                skip = skip.max(cell.cell_width()).saturating_sub(1);
+            }
+            text.trim_end().to_string()
+        };
+        buffer.content.chunks(width as usize).map(line).collect()
+    }
+
+    fn screen(app: &App) -> Vec<String> {
+        screen_sized(app, 80, 24)
+    }
+
+    /// "Screen shows X": some screen line contains X.
+    fn shows(app: &App, text: &str) -> bool {
+        screen(app).iter().any(|line| line.contains(text))
+    }
+
+    #[track_caller]
+    fn assert_shows(app: &App, text: &str) {
+        let lines = screen(app);
+        assert!(
+            lines.iter().any(|line| line.contains(text)),
+            "screen does not show {text:?}:\n{}",
+            lines.join("\n")
+        );
+    }
+
+    /// The first screen line (FR-9).
+    fn tab_bar(app: &App) -> String {
+        screen(app).remove(0)
+    }
+
+    /// The last screen line (FR-9).
+    fn status(app: &App) -> String {
+        screen(app).pop().unwrap()
+    }
+
+    /// The unsaved mark of FR-9. Ambiguity: the spec does not say where the "title of the
+    /// tab bar" is on the first line, so this only requires ` *` somewhere on that line
+    /// (the tab labels themselves hold no `*`).
+    fn unsaved(app: &App) -> bool {
+        tab_bar(app).contains(" *")
+    }
+
+    /// Polls until the Lint tab no longer shows `Linting...`; panics after 10 seconds.
+    /// Uses a thread sleep: tokio's `time` feature is not enabled, and the run is on the
+    /// worker threads of the multi-thread runtime.
+    fn finish_run(app: &mut App) {
+        for _ in 0..1000 {
+            app.poll();
+            if !shows(app, "Linting...") {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the lint run did not finish within 10 seconds");
+    }
+
+    /// AC-12: adds the term `サーバー <- サーバ, server` in the Dictionary tab.
+    fn add_server_term(app: &mut App) {
+        ch(app, 'a');
+        type_text(app, "サーバー");
+        press(app, KeyCode::Enter);
+        type_text(app, "サーバ, server");
+        press(app, KeyCode::Enter);
+    }
+
+    // --- Start (FR-1, FR-4 to FR-6) ---
+
+    #[test]
+    fn ac_4_fr_1_fr_9_fr_27_tab_bar_and_default_target() {
+        let tmp = Tmp::new("ac_4");
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
+        assert!(tab_bar(&app).contains(TAB_BAR), "{}", tab_bar(&app));
+        assert_shows(&app, "Targets: .");
+        assert!(app.is_running());
+    }
+
+    #[test]
+    fn fr_27_targets_are_separated_by_spaces() {
+        let tmp = Tmp::new("fr_27");
+        let mut app = tmp.app(&["a.md", "docs"]);
+        ch(&mut app, '3');
+        assert_shows(&app, "Targets: a.md docs");
+    }
+
+    #[test]
+    fn fr_6_invalid_config_is_an_error() {
+        let tmp = Tmp::new("fr_6_config");
+        tmp.write("md-lint.toml", "[rules.nope]\n");
+        let error = App::new(None, &tmp.0, Vec::new()).err();
+        assert_eq!(
+            error.as_deref(),
+            Some("md-lint.toml: invalid config: unknown rule 'nope'")
+        );
+    }
+
+    #[test]
+    fn fr_6_invalid_dictionary_is_an_error() {
+        let tmp = Tmp::new("fr_6_dict");
+        tmp.write(
+            "md-lint.dict.toml",
+            "[[terms]]\npreferred = \"A\"\nvariants = [\"A\"]\n",
+        );
+        let error = App::new(None, &tmp.0, Vec::new()).err();
+        assert_eq!(
+            error.as_deref(),
+            Some("md-lint.dict.toml: invalid dictionary: duplicate term 'A'")
+        );
+    }
+
+    #[test]
+    fn fr_4_config_option_names_the_file_created_on_save() {
+        let tmp = Tmp::new("fr_4_config");
+        std::fs::create_dir(tmp.0.join("conf")).unwrap();
+        let mut app = App::new(Some("conf/x.toml"), &tmp.0, Vec::new()).unwrap();
+        press(&mut app, KeyCode::Char(' '));
+        ctrl(&mut app, 's');
+        assert_eq!(
+            tmp.read("conf/x.toml").as_deref(),
+            Some("[rules.acronym-definition]\nenabled = false\n")
+        );
+        assert!(
+            status(&app).contains("saved conf/x.toml"),
+            "{}",
+            status(&app)
+        );
+        assert_eq!(tmp.read("md-lint.toml"), None);
+    }
+
+    #[test]
+    fn fr_5_fr_32_dictionary_option_names_the_dictionary_file() {
+        let tmp = Tmp::new("fr_5_option");
+        let config = "[rules.word-lint]\ndictionary = \"d.toml\"\n";
+        tmp.write("md-lint.toml", config).write("d.toml", DICT_A);
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '2');
+        assert_shows(&app, "Dictionary: d.toml");
+        assert_shows(&app, "A <- a");
+        ch(&mut app, 'a');
+        type_text(&mut app, "B");
+        press(&mut app, KeyCode::Enter);
+        type_text(&mut app, "b");
+        press(&mut app, KeyCode::Enter);
+        ctrl(&mut app, 's');
+        assert!(
+            status(&app).contains("saved md-lint.toml, d.toml"),
+            "{}",
+            status(&app)
+        );
+        assert_eq!(tmp.read("md-lint.toml").as_deref(), Some(config));
+        let dictionary = format!("{DICT_A}\n[[terms]]\npreferred = \"B\"\nvariants = [\"b\"]\n");
+        let saved = tmp.read("d.toml").unwrap();
+        // The blank line between `[[terms]]` tables is not specified: compare the terms.
+        assert_eq!(
+            rules::word_lint::parse_dictionary(&saved),
+            rules::word_lint::parse_dictionary(&dictionary)
+        );
+        assert!(saved.starts_with(DICT_A), "{saved}");
+        assert_eq!(tmp.read("md-lint.dict.toml"), None);
+    }
+
+    // --- Layout and global keys (FR-9 to FR-14) ---
+
+    #[test]
+    fn ac_5_fr_10_terminal_too_narrow() {
+        let tmp = Tmp::new("ac_5");
+        let app = tmp.app(&[]);
+        let lines = screen_sized(&app, 79, 24);
+        let message = "Terminal too small: need at least 80x24";
+        assert!(lines.iter().any(|line| line.contains(message)), "{lines:?}");
+        assert!(
+            !lines.iter().any(|line| line.contains("[1] Rules")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn fr_10_terminal_too_short() {
+        let tmp = Tmp::new("fr_10");
+        let app = tmp.app(&[]);
+        let lines = screen_sized(&app, 80, 23);
+        let message = "Terminal too small: need at least 80x24";
+        assert!(lines.iter().any(|line| line.contains(message)), "{lines:?}");
+        assert!(
+            !lines.iter().any(|line| line.contains("[1] Rules")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn ac_22_fr_11_fr_12_fr_13_tab_keys_esc_and_ctrl_c() {
+        let tmp = Tmp::new("ac_22");
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '2');
+        assert_shows(&app, "Dictionary: md-lint.dict.toml");
+        press(&mut app, KeyCode::Tab);
+        assert_shows(&app, "Targets: .");
+        // Shift+Tab as crossterm reports it.
+        app.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
+        assert_shows(&app, "Dictionary: md-lint.dict.toml");
+        ch(&mut app, 'a');
+        ch(&mut app, '1');
+        assert!(app.input_open());
+        press(&mut app, KeyCode::Esc);
+        assert_shows(&app, "Dictionary: md-lint.dict.toml");
+        assert_shows(&app, "No terms.");
+        assert!(!app.input_open());
+        assert!(!shows(&app, "Preferred: "));
+        assert!(app.is_running());
+        ctrl(&mut app, 'c');
+        assert!(!app.is_running());
+    }
+
+    #[test]
+    fn fr_11_number_keys_switch_tabs_and_q_quits() {
+        let tmp = Tmp::new("fr_11");
+        let mut app = tmp.app(&[]);
+        assert_shows(&app, "[x] acronym-definition  default");
+        ch(&mut app, '3');
+        assert_shows(&app, "Targets: .");
+        ch(&mut app, '1');
+        assert_shows(&app, "[x] acronym-definition  default");
+        assert!(!shows(&app, "Targets: ."));
+        ch(&mut app, 'q');
+        assert!(!app.is_running());
+    }
+
+    #[test]
+    fn ac_19_fr_14_fr_9_quit_prompt_with_unsaved_changes() {
+        let tmp = Tmp::new("ac_19");
+        let mut app = tmp.app(&[]);
+        assert!(!unsaved(&app), "{}", tab_bar(&app));
+        press(&mut app, KeyCode::Char(' '));
+        assert!(unsaved(&app), "{}", tab_bar(&app));
+        ch(&mut app, 'q');
+        let prompt = "Unsaved changes. Save before quitting? (y/n/Esc)";
+        assert_shows(&app, prompt);
+        assert!(app.is_running());
+        press(&mut app, KeyCode::Esc);
+        assert!(app.is_running());
+        assert!(!shows(&app, prompt));
+        ch(&mut app, 'q');
+        ch(&mut app, 'n');
+        assert!(!app.is_running());
+        assert_eq!(tmp.read("md-lint.toml"), None);
+    }
+
+    #[test]
+    fn fr_14_y_saves_and_quits() {
+        let tmp = Tmp::new("fr_14_y");
+        let mut app = tmp.app(&[]);
+        press(&mut app, KeyCode::Char(' '));
+        ch(&mut app, 'q');
+        ch(&mut app, 'y');
+        assert!(!app.is_running());
+        assert_eq!(
+            tmp.read("md-lint.toml").as_deref(),
+            Some("[rules.acronym-definition]\nenabled = false\n")
+        );
+    }
+
+    #[test]
+    fn fr_14_y_stays_when_the_save_fails() {
+        let tmp = Tmp::new("fr_14_fail");
+        std::fs::create_dir(tmp.0.join("md-lint.toml")).unwrap();
+        let mut app = tmp.app(&[]);
+        press(&mut app, KeyCode::Char(' '));
+        ch(&mut app, 'q');
+        ch(&mut app, 'y');
+        assert!(app.is_running());
+        assert!(unsaved(&app), "{}", tab_bar(&app));
+    }
+
+    #[test]
+    fn fr_12_ctrl_c_with_unsaved_changes_opens_the_prompt() {
+        let tmp = Tmp::new("fr_12");
+        let mut app = tmp.app(&[]);
+        press(&mut app, KeyCode::Char(' '));
+        ctrl(&mut app, 'c');
+        assert_shows(&app, "Unsaved changes. Save before quitting? (y/n/Esc)");
+        assert!(app.is_running());
+    }
+
+    // --- Rules tab (FR-15 to FR-21) ---
+
+    #[test]
+    fn ac_6_fr_15_fr_16_fr_17_rule_list_toggle_and_severity() {
+        let tmp = Tmp::new("ac_6");
+        let mut app = tmp.app(&[]);
+        assert_shows(&app, "[x] acronym-definition  default");
+        press(&mut app, KeyCode::Char(' '));
+        assert_shows(&app, "[ ] acronym-definition  default");
+        ch(&mut app, 's');
+        assert_shows(&app, "[ ] acronym-definition  error");
+    }
+
+    #[test]
+    fn fr_15_lists_every_rule_in_order() {
+        let tmp = Tmp::new("fr_15");
+        let app = tmp.app(&[]);
+        let lines = screen(&app);
+        let row = |id: &str| {
+            let text = format!("[x] {id}  default");
+            lines.iter().position(|line| line.contains(&text))
+        };
+        let rows: Vec<_> = rules::all().iter().map(|rule| row(rule.id())).collect();
+        assert!(rows.iter().all(Option::is_some), "{}", lines.join("\n"));
+        assert!(rows.is_sorted(), "{rows:?}");
+    }
+
+    #[test]
+    fn fr_17_severity_cycles_back_to_default() {
+        let tmp = Tmp::new("fr_17");
+        let mut app = tmp.app(&[]);
+        ch(&mut app, 's');
+        assert_shows(&app, "[x] acronym-definition  error");
+        ch(&mut app, 's');
+        assert_shows(&app, "[x] acronym-definition  warning");
+        ch(&mut app, 's');
+        assert_shows(&app, "[x] acronym-definition  default");
+    }
+
+    #[test]
+    fn ac_7_fr_16_fr_32_fr_4_save_creates_the_config() {
+        let tmp = Tmp::new("ac_7");
+        let mut app = tmp.app(&[]);
+        press(&mut app, KeyCode::Char(' '));
+        ctrl(&mut app, 's');
+        assert_eq!(
+            tmp.read("md-lint.toml").as_deref(),
+            Some("[rules.acronym-definition]\nenabled = false\n")
+        );
+        assert!(
+            status(&app).contains("saved md-lint.toml"),
+            "{}",
+            status(&app)
+        );
+        assert!(!unsaved(&app), "{}", tab_bar(&app));
+        assert_eq!(tmp.read("md-lint.dict.toml"), None);
+    }
+
+    #[test]
+    fn ac_8_fr_18_fr_19_fr_20_fr_32_edit_an_option() {
+        let tmp = Tmp::new("ac_8");
+        let mut app = tmp.app(&[]);
+        select_rule(&mut app, "section-size");
+        press(&mut app, KeyCode::Enter);
+        assert_shows(&app, "max_tokens = 1000  (default)");
+        assert_shows(&app, "min_lines = 3  (default)");
+        press(&mut app, KeyCode::Enter);
+        assert!(app.input_open());
+        replace_text(&mut app, "2000");
+        press(&mut app, KeyCode::Enter);
+        assert!(!app.input_open());
+        ctrl(&mut app, 's');
+        assert_shows(&app, "max_tokens = 2000");
+        assert!(!shows(&app, "max_tokens = 2000  (default)"));
+        assert_eq!(
+            tmp.read("md-lint.toml").as_deref(),
+            Some("[rules.section-size]\nmax_tokens = 2000\n")
+        );
+    }
+
+    #[test]
+    fn ac_9_fr_21_invalid_value_keeps_the_input_open() {
+        let tmp = Tmp::new("ac_9");
+        let mut app = tmp.app(&[]);
+        select_rule(&mut app, "section-size");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Enter);
+        replace_text(&mut app, "abc");
+        press(&mut app, KeyCode::Enter);
+        let status = status(&app);
+        assert!(
+            status.contains("invalid value for max_tokens: expected integer"),
+            "{status}"
+        );
+        assert!(app.input_open());
+        assert_shows(&app, "max_tokens = 1000  (default)");
+    }
+
+    #[test]
+    fn fr_21_names_the_expected_type() {
+        let tmp = Tmp::new("fr_21");
+        let mut app = tmp.app(&[]);
+        // acronym-definition, the first rule, has the option `known` (array of strings).
+        press(&mut app, KeyCode::Enter);
+        assert_shows(&app, "known = []  (default)");
+        press(&mut app, KeyCode::Enter);
+        replace_text(&mut app, "5");
+        press(&mut app, KeyCode::Enter);
+        let status = status(&app);
+        assert!(
+            status.contains("invalid value for known: expected array of strings"),
+            "{status}"
+        );
+        assert!(app.input_open());
+    }
+
+    #[test]
+    fn fr_13_esc_closes_the_option_input_without_change() {
+        let tmp = Tmp::new("fr_13");
+        let mut app = tmp.app(&[]);
+        select_rule(&mut app, "section-size");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Enter);
+        replace_text(&mut app, "2000");
+        press(&mut app, KeyCode::Esc);
+        assert!(!app.input_open());
+        assert_shows(&app, "max_tokens = 1000  (default)");
+        assert!(!unsaved(&app), "{}", tab_bar(&app));
+    }
+
+    #[test]
+    fn fr_19_down_selects_the_next_option() {
+        let tmp = Tmp::new("fr_19_down");
+        let mut app = tmp.app(&[]);
+        select_rule(&mut app, "section-size");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        replace_text(&mut app, "5");
+        press(&mut app, KeyCode::Enter);
+        assert_shows(&app, "min_lines = 5");
+        assert!(!shows(&app, "min_lines = 5  (default)"));
+        assert_shows(&app, "max_tokens = 1000  (default)");
+    }
+
+    #[test]
+    fn fr_19_esc_moves_back_to_the_rule_list() {
+        let tmp = Tmp::new("fr_19_esc");
+        let mut app = tmp.app(&[]);
+        select_rule(&mut app, "section-size");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char(' '));
+        assert_shows(&app, "[ ] section-size  default");
+    }
+
+    #[test]
+    fn ac_10_fr_19_fr_34_reset_removes_the_key_and_the_empty_table() {
+        let tmp = Tmp::new("ac_10");
+        tmp.write(
+            "md-lint.toml",
+            "[rules.section-size]\nmax_tokens = 2000\n[rules.markup-noise]\nmax_blank_lines = 1 # keep\n",
+        );
+        let mut app = tmp.app(&[]);
+        select_rule(&mut app, "section-size");
+        press(&mut app, KeyCode::Enter);
+        assert_shows(&app, "max_tokens = 2000");
+        assert!(!shows(&app, "max_tokens = 2000  (default)"));
+        ch(&mut app, 'x');
+        assert_shows(&app, "max_tokens = 1000  (default)");
+        ctrl(&mut app, 's');
+        assert_eq!(
+            tmp.read("md-lint.toml").as_deref(),
+            Some("[rules.markup-noise]\nmax_blank_lines = 1 # keep\n")
+        );
+    }
+
+    #[test]
+    fn fr_34_save_keeps_comments_and_untouched_keys() {
+        let tmp = Tmp::new("fr_34");
+        let config = "# top\n[rules.markup-noise]\nmax_blank_lines = 1 # keep\n\n[rules.section-size]\nmin_lines = 4\nmax_tokens = 2000\n";
+        tmp.write("md-lint.toml", config);
+        let mut app = tmp.app(&[]);
+        // Toggle twice: the edited setting is back at its default, so nothing is added.
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::Char(' '));
+        ctrl(&mut app, 's');
+        assert_eq!(tmp.read("md-lint.toml").as_deref(), Some(config));
+    }
+
+    #[test]
+    fn ac_11_fr_18_rule_without_options() {
+        let tmp = Tmp::new("ac_11");
+        let mut app = tmp.app(&[]);
+        assert!(!shows(&app, "No options."));
+        select_rule(&mut app, "heading-hierarchy");
+        assert_shows(&app, "No options.");
+    }
+
+    // --- Dictionary tab (FR-22 to FR-26) ---
+
+    #[test]
+    fn ac_12_fr_5_fr_22_fr_23_fr_32_fr_33_add_a_term_and_save() {
+        let tmp = Tmp::new("ac_12");
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '2');
+        assert_shows(&app, "Dictionary: md-lint.dict.toml");
+        assert_shows(&app, "No terms.");
+        ch(&mut app, 'a');
+        assert_shows(&app, "Preferred: ");
+        type_text(&mut app, "サーバー");
+        press(&mut app, KeyCode::Enter);
+        assert_shows(&app, "Variants (comma-separated): ");
+        type_text(&mut app, "サーバ, server");
+        press(&mut app, KeyCode::Enter);
+        assert_shows(&app, "サーバー <- サーバ, server");
+        assert!(!shows(&app, "No terms."));
+        ctrl(&mut app, 's');
+        assert_eq!(
+            tmp.read("md-lint.dict.toml").as_deref(),
+            Some("[[terms]]\npreferred = \"サーバー\"\nvariants = [\"サーバ\", \"server\"]\n")
+        );
+        assert_eq!(
+            tmp.read("md-lint.toml").as_deref(),
+            Some("[rules.word-lint]\ndictionary = \"md-lint.dict.toml\"\n")
+        );
+        let status = status(&app);
+        assert!(
+            status.contains("saved md-lint.toml, md-lint.dict.toml"),
+            "{status}"
+        );
+        assert!(!unsaved(&app), "{}", tab_bar(&app));
+    }
+
+    #[test]
+    fn ac_13_fr_26_duplicate_term_is_refused() {
+        let tmp = Tmp::new("ac_13");
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '2');
+        add_server_term(&mut app);
+        ctrl(&mut app, 's');
+        ch(&mut app, 'a');
+        type_text(&mut app, "サーバ");
+        press(&mut app, KeyCode::Enter);
+        assert!(
+            status(&app).contains("duplicate term 'サーバ'"),
+            "{}",
+            status(&app)
+        );
+        assert!(app.input_open());
+        assert_shows(&app, "Preferred: ");
+        assert!(!shows(&app, "Variants (comma-separated): "));
+    }
+
+    #[test]
+    fn fr_26_empty_preferred_term_is_refused() {
+        let tmp = Tmp::new("fr_26_empty");
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '2');
+        ch(&mut app, 'a');
+        press(&mut app, KeyCode::Enter);
+        let status = status(&app);
+        assert!(
+            status.contains("preferred term cannot be empty"),
+            "{status}"
+        );
+        assert!(app.input_open());
+        assert_shows(&app, "Preferred: ");
+    }
+
+    #[test]
+    fn fr_26_duplicate_variant_is_refused() {
+        let tmp = Tmp::new("fr_26_variant");
+        tmp.write("md-lint.dict.toml", DICT_A);
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '2');
+        ch(&mut app, 'a');
+        type_text(&mut app, "B");
+        press(&mut app, KeyCode::Enter);
+        type_text(&mut app, "b, a");
+        press(&mut app, KeyCode::Enter);
+        assert!(
+            status(&app).contains("duplicate term 'a'"),
+            "{}",
+            status(&app)
+        );
+        assert!(app.input_open());
+        assert_shows(&app, "Variants (comma-separated): ");
+    }
+
+    #[test]
+    fn fr_23_variants_are_split_trimmed_and_empty_parts_dropped() {
+        let tmp = Tmp::new("fr_23");
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '2');
+        ch(&mut app, 'a');
+        type_text(&mut app, "X");
+        press(&mut app, KeyCode::Enter);
+        type_text(&mut app, " a ,, b、 、c,");
+        press(&mut app, KeyCode::Enter);
+        assert_shows(&app, "X <- a, b, c");
+        assert!(!app.input_open());
+    }
+
+    #[test]
+    fn ac_14_fr_24_fr_25_edit_and_delete_a_term() {
+        let tmp = Tmp::new("ac_14");
+        tmp.write("md-lint.dict.toml", DICT_A);
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '2');
+        assert_shows(&app, "A <- a");
+        ch(&mut app, 'e');
+        press(&mut app, KeyCode::Enter);
+        replace_text(&mut app, "a、ａ");
+        press(&mut app, KeyCode::Enter);
+        assert_shows(&app, "A <- a, ａ");
+        ch(&mut app, 'd');
+        assert_shows(&app, "Delete term 'A'? (y/n)");
+        ch(&mut app, 'y');
+        assert_shows(&app, "No terms.");
+        assert!(!shows(&app, "A <- "));
+    }
+
+    #[test]
+    fn fr_25_n_and_esc_keep_the_term() {
+        let tmp = Tmp::new("fr_25");
+        tmp.write("md-lint.dict.toml", DICT_A);
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '2');
+        for key in [KeyCode::Char('n'), KeyCode::Esc] {
+            ch(&mut app, 'd');
+            assert_shows(&app, "Delete term 'A'? (y/n)");
+            press(&mut app, key);
+            assert!(!shows(&app, "Delete term 'A'? (y/n)"));
+            assert_shows(&app, "A <- a");
+        }
+        assert!(!unsaved(&app), "{}", tab_bar(&app));
+    }
+
+    // --- Lint tab (FR-27 to FR-31) ---
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_15_fr_28_fr_29_run_lists_findings_and_summary() {
+        let tmp = Tmp::new("ac_15");
+        tmp.write("a.md", A_BAD);
+        let mut app = tmp.app(&["a.md"]);
+        ch(&mut app, '3');
+        ch(&mut app, 'r');
+        // The result is only picked up by `poll`, so the run is still "running" here.
+        assert_shows(&app, "Linting...");
+        finish_run(&mut app);
+        assert_shows(&app, A_FINDING);
+        let lines = screen(&app);
+        let summary = lines.iter().find(|line| line.contains(" errors, "));
+        let summary = summary.unwrap_or_else(|| panic!("no summary:\n{}", lines.join("\n")));
+        assert!(summary.ends_with("in 1 files"), "{summary}");
+        assert!(summary.contains("1 errors, "), "{summary}");
+        assert!(!shows(&app, "No findings."));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn fr_28_keys_keep_working_while_linting() {
+        let tmp = Tmp::new("fr_28");
+        tmp.write("a.md", A_BAD);
+        let mut app = tmp.app(&["a.md"]);
+        ch(&mut app, '3');
+        ch(&mut app, 'r');
+        ch(&mut app, '2');
+        assert_shows(&app, "Dictionary: md-lint.dict.toml");
+        ch(&mut app, '3');
+        finish_run(&mut app);
+        assert_shows(&app, A_FINDING);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_16_fr_28_run_uses_unsaved_settings() {
+        let tmp = Tmp::new("ac_16");
+        tmp.write("a.md", A_BAD);
+        let mut app = tmp.app(&["a.md"]);
+        select_rule(&mut app, "heading-hierarchy");
+        press(&mut app, KeyCode::Char(' '));
+        ch(&mut app, '3');
+        ch(&mut app, 'r');
+        finish_run(&mut app);
+        assert_shows(&app, "in 1 files");
+        assert!(!shows(&app, "[heading-hierarchy]"));
+        assert_eq!(tmp.read("md-lint.toml"), None);
+        assert!(!tmp.0.join("md-lint.toml").exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn fr_28_run_uses_the_unsaved_dictionary() {
+        let tmp = Tmp::new("fr_28_dict");
+        tmp.write("a.md", "# A\n\nサーバ\n");
+        let mut app = tmp.app(&["a.md"]);
+        ch(&mut app, '2');
+        add_server_term(&mut app);
+        ch(&mut app, '3');
+        ch(&mut app, 'r');
+        finish_run(&mut app);
+        assert_shows(
+            &app,
+            "a.md:3:1: warning: 'サーバ' should be 'サーバー' [word-lint]",
+        );
+        assert_eq!(tmp.read("md-lint.dict.toml"), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn fr_29_run_without_findings() {
+        let tmp = Tmp::new("fr_29");
+        // The default target `.` holds no Markdown file.
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
+        ch(&mut app, 'r');
+        finish_run(&mut app);
+        let lines = screen(&app);
+        let none = lines.iter().position(|line| line.contains("No findings."));
+        let summary = lines
+            .iter()
+            .position(|line| line.contains("0 errors, 0 warnings in 0 files"));
+        assert!(none.is_some() && summary.is_some(), "{}", lines.join("\n"));
+        assert!(none < summary, "{}", lines.join("\n"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_17_fr_30_runtime_error_in_the_status_line() {
+        let tmp = Tmp::new("ac_17");
+        let mut app = tmp.app(&["nope.md"]);
+        ch(&mut app, '3');
+        ch(&mut app, 'r');
+        finish_run(&mut app);
+        let status = status(&app);
+        assert!(
+            status.contains("md-lint: nope.md: No such file or directory"),
+            "{status}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_18_fr_31_t_writes_todo_md() {
+        let tmp = Tmp::new("ac_18");
+        tmp.write("a.md", A_BAD);
+        let mut app = tmp.app(&["a.md"]);
+        ch(&mut app, '3');
+        ch(&mut app, 't');
+        assert!(
+            status(&app).contains("no lint results yet"),
+            "{}",
+            status(&app)
+        );
+        assert_eq!(tmp.read("todo.md"), None);
+        ch(&mut app, 'r');
+        finish_run(&mut app);
+        ch(&mut app, 't');
+        assert!(status(&app).contains("wrote todo.md"), "{}", status(&app));
+        // What `md-lint --todo a.md` writes in that directory: the default-settings run,
+        // linted by absolute path here and shown relative to the directory.
+        let path = tmp.0.join("a.md").to_string_lossy().into_owned();
+        let outcome = runner::lint(&[path], Arc::new(Settings::default())).await;
+        let expected =
+            todo::render(&outcome.findings).replace(&format!("{}/", tmp.0.display()), "");
+        assert!(
+            expected.contains(&format!("- [ ] {A_FINDING}\n")),
+            "{expected}"
+        );
+        assert_eq!(tmp.read("todo.md"), Some(expected));
+    }
+
+    // --- Saving (FR-32 to FR-35) ---
+
+    #[test]
+    fn ac_20_fr_35_save_failure_keeps_changes_unsaved() {
+        let tmp = Tmp::new("ac_20");
+        // Ambiguity: AC-20 needs the TUI to start although `md-lint.toml` cannot be read
+        // as a file; taken literally, a directory there does not stop the start.
+        std::fs::create_dir(tmp.0.join("md-lint.toml")).unwrap();
+        let mut app = tmp.app(&[]);
+        press(&mut app, KeyCode::Char(' '));
+        ctrl(&mut app, 's');
+        let status = status(&app);
+        assert!(status.starts_with("cannot save md-lint.toml: "), "{status}");
+        assert!(unsaved(&app), "{}", tab_bar(&app));
+        assert!(app.is_running());
+    }
+
+    #[test]
+    fn fr_32_save_without_dictionary_change_leaves_the_dictionary_file_alone() {
+        let tmp = Tmp::new("fr_32");
+        tmp.write("md-lint.dict.toml", DICT_A);
+        let mut app = tmp.app(&[]);
+        press(&mut app, KeyCode::Char(' '));
+        ctrl(&mut app, 's');
+        let status = status(&app);
+        assert!(status.contains("saved md-lint.toml"), "{status}");
+        assert!(!status.contains("md-lint.dict.toml"), "{status}");
+        assert_eq!(
+            tmp.read("md-lint.toml").as_deref(),
+            Some("[rules.acronym-definition]\nenabled = false\n")
+        );
+        assert_eq!(tmp.read("md-lint.dict.toml").as_deref(), Some(DICT_A));
+    }
+}

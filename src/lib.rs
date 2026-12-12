@@ -6,6 +6,7 @@
 //! - [`config`]: the `md-lint.toml` model and its validation.
 //! - [`runner`]: finds input files and lints them in parallel.
 //! - [`cli`]: argument parsing, printing and exit codes.
+//! - [`tui`]: the interactive terminal mode (`--tui`).
 #![warn(missing_docs)]
 #![forbid(unsafe_code)]
 
@@ -16,3 +17,4 @@ pub mod finding;
 pub mod rules;
 pub mod runner;
 pub mod todo;
+pub mod tui;
