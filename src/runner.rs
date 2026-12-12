@@ -1,0 +1,293 @@
+//! Finds the input files and lints them in parallel (contract C-3 to C-7, C-34 to C-38).
+
+use std::path::Path;
+use std::sync::Arc;
+
+use tokio::sync::Semaphore;
+
+use crate::config::{Config, RuleConfig};
+use crate::document::Document;
+use crate::finding::{self, Finding};
+use crate::rules::{self, Rule};
+
+/// What a run lints with: the configuration and the `--rule` selection.
+#[derive(Clone, Default)]
+pub struct Settings {
+    /// The configuration, edited by [`Settings::prepare`].
+    pub config: Config,
+    /// The `--rule` IDs (contract C-11). Empty means every enabled rule.
+    pub only: Vec<String>,
+}
+
+impl Settings {
+    /// The rules that run, in ID order: those named by `--rule`, enabled or not
+    /// (contract C-28), or else every enabled rule (contract C-10).
+    pub fn active(&self) -> Vec<&'static dyn Rule> {
+        let selected = |rule: &&'static dyn Rule| {
+            if self.only.is_empty() {
+                self.config
+                    .rules
+                    .get(rule.id())
+                    .is_some_and(|config| config.enabled)
+            } else {
+                self.only.iter().any(|id| id == rule.id())
+            }
+        };
+        rules::all().iter().copied().filter(selected).collect()
+    }
+
+    /// Runs [`Rule::prepare`] of every active rule.
+    ///
+    /// # Errors
+    /// Returns the first rule's error message; the caller prints it as `md-lint: <message>`
+    /// and exits with code 2 without linting.
+    pub fn prepare(&mut self) -> Result<(), String> {
+        let dir = self.config.dir.clone();
+        for rule in self.active() {
+            if let Some(config) = self.config.rules.get_mut(rule.id()) {
+                rule.prepare(config, &dir)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The configuration of `rule`.
+    fn rule_config(&self, rule: &dyn Rule) -> Option<&RuleConfig> {
+        self.config.rules.get(rule.id())
+    }
+}
+
+/// The result of a run.
+#[derive(Debug, Default)]
+pub struct Outcome {
+    /// Every finding, in contract C-17 order.
+    pub findings: Vec<Finding>,
+    /// Runtime error messages (contract C-22, C-23) without the `md-lint: ` prefix,
+    /// in contract C-7 order.
+    pub errors: Vec<String>,
+    /// Number of files that were read and linted.
+    pub files: usize,
+}
+
+/// Removes the ` (os error N)` suffix from an I/O error, leaving the operating system's
+/// description, e.g. `No such file or directory`.
+pub fn io_reason(error: &std::io::Error) -> String {
+    let text = error.to_string();
+    match text.rfind(" (os error ") {
+        Some(index) => text[..index].to_string(),
+        None => text,
+    }
+}
+
+/// Sets the rule ID of `findings` and applies the configured severity (contract C-26).
+fn stamp(mut findings: Vec<Finding>, rule: &dyn Rule, config: &RuleConfig) -> Vec<Finding> {
+    for finding in &mut findings {
+        finding.rule = rule.id();
+        if let Some(severity) = config.severity {
+            finding.severity = severity;
+        }
+    }
+    findings
+}
+
+/// Runs every active per-file rule on one document. Pure.
+pub fn check_document(doc: &Document, settings: &Settings) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for rule in settings.active() {
+        if let Some(config) = settings.rule_config(rule) {
+            findings.extend(stamp(rule.check(doc, config), rule, config));
+        }
+    }
+    findings
+}
+
+/// Runs every active multi-file rule on all documents of the run (contract C-37).
+pub fn check_documents(docs: &[Document], settings: &Settings) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for rule in settings.active() {
+        if let Some(config) = settings.rule_config(rule) {
+            findings.extend(stamp(rule.check_all(docs, config), rule, config));
+        }
+    }
+    findings
+}
+
+/// Lists the Markdown files under `dir` (contract C-5) as displayed paths (contract C-6),
+/// unsorted. `shown` is the displayed path of `dir`.
+fn walk(dir: &Path, shown: &str, files: &mut Vec<String>) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let shown = format!("{shown}/{name}");
+        if entry.file_type()?.is_dir() {
+            walk(&entry.path(), &shown, files)?;
+        } else if name.ends_with(".md") {
+            files.push(shown);
+        }
+    }
+    Ok(())
+}
+
+/// Expands one PATH argument into the files to lint, or the runtime error for it.
+fn expand_path(path: &str) -> Vec<Result<String, String>> {
+    let metadata = match std::fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) => return vec![Err(format!("{path}: {}", io_reason(&error)))],
+    };
+    if !metadata.is_dir() {
+        return vec![Ok(path.to_string())];
+    }
+    let shown = match path.trim_end_matches('/') {
+        "" => "/",
+        trimmed => trimmed,
+    };
+    let mut files = Vec::new();
+    let walked = walk(Path::new(path), shown.trim_end_matches('/'), &mut files);
+    files.sort_unstable();
+    let mut targets: Vec<_> = files.into_iter().map(Ok).collect();
+    if let Err(error) = walked {
+        targets.push(Err(format!("{path}: {}", io_reason(&error))));
+    }
+    targets
+}
+
+/// Expands the PATH arguments in command-line order (contract C-7).
+fn expand(paths: &[String]) -> Vec<Result<String, String>> {
+    paths.iter().flat_map(|path| expand_path(path)).collect()
+}
+
+/// Reads and lints one target. At most as many targets as the semaphore has permits are
+/// in progress at once (contract C-36).
+async fn lint_target(
+    index: usize,
+    target: Result<String, String>,
+    settings: Arc<Settings>,
+    permits: Arc<Semaphore>,
+) -> Result<(Document, Vec<Finding>), String> {
+    let path = target?;
+    // The semaphore is never closed, so acquiring only fails if that invariant breaks.
+    let _permit = permits
+        .acquire()
+        .await
+        .map_err(|error| format!("{path}: {error}"))?;
+    let bytes = tokio::fs::read(&path)
+        .await
+        .map_err(|error| format!("{path}: {}", io_reason(&error)))?;
+    let text = String::from_utf8(bytes).map_err(|_| format!("{path}: invalid UTF-8"))?;
+    let shown = path.clone();
+    let task = tokio::task::spawn_blocking(move || {
+        let doc = Document::new(index, &shown, &text);
+        let findings = check_document(&doc, &settings);
+        (doc, findings)
+    });
+    task.await.map_err(|error| format!("{path}: {error}"))
+}
+
+/// Lints `paths` with `settings` (already prepared) and returns the sorted outcome.
+///
+/// Files are read with `tokio::fs` and linted in `spawn_blocking` tasks (contract C-35);
+/// results are collected in lint order, so the outcome does not depend on scheduling
+/// (contract C-38).
+pub async fn lint(paths: &[String], settings: Arc<Settings>) -> Outcome {
+    let parallelism = std::thread::available_parallelism().map_or(1, usize::from);
+    let permits = Arc::new(Semaphore::new(parallelism));
+    let tasks: Vec<_> = expand(paths)
+        .into_iter()
+        .enumerate()
+        .map(|(index, target)| {
+            tokio::spawn(lint_target(
+                index,
+                target,
+                settings.clone(),
+                permits.clone(),
+            ))
+        })
+        .collect();
+    let mut outcome = Outcome::default();
+    let mut docs = Vec::new();
+    for task in tasks {
+        match task.await {
+            Ok(Ok((doc, findings))) => {
+                docs.push(doc);
+                outcome.findings.extend(findings);
+            }
+            Ok(Err(message)) => outcome.errors.push(message),
+            Err(error) => outcome.errors.push(error.to_string()),
+        }
+    }
+    outcome.files = docs.len();
+    outcome.findings.extend(check_documents(&docs, &settings));
+    finding::sort(&mut outcome.findings);
+    outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::finding::Severity;
+
+    #[test]
+    fn c_10_every_rule_is_active_by_default() {
+        assert_eq!(Settings::default().active().len(), rules::all().len());
+    }
+
+    #[test]
+    fn c_11_only_named_rules_run() {
+        let settings = Settings {
+            only: vec!["word-lint".to_string()],
+            ..Settings::default()
+        };
+        let ids: Vec<_> = settings.active().iter().map(|rule| rule.id()).collect();
+        assert_eq!(ids, ["word-lint"]);
+    }
+
+    #[test]
+    fn c_26_disabled_rule_is_not_active() {
+        let config = Config::parse("[rules.word-lint]\nenabled = false\n").unwrap();
+        let settings = Settings {
+            config,
+            only: Vec::new(),
+        };
+        assert!(
+            settings
+                .active()
+                .iter()
+                .all(|rule| rule.id() != "word-lint")
+        );
+    }
+
+    #[test]
+    fn c_28_rule_option_runs_a_disabled_rule() {
+        let config = Config::parse("[rules.word-lint]\nenabled = false\n").unwrap();
+        let settings = Settings {
+            config,
+            only: vec!["word-lint".to_string()],
+        };
+        assert_eq!(settings.active().len(), 1);
+    }
+
+    #[test]
+    fn c_26_stamp_sets_rule_and_overrides_severity() {
+        let doc = Document::new(0, "a.md", "x\n");
+        let rule = rules::all()[0];
+        let mut config = RuleConfig::defaults(rule);
+        let found = vec![doc.finding(1, 1, Severity::Warning, "m")];
+        let kept = stamp(found.clone(), rule, &config);
+        assert_eq!(
+            (kept[0].rule, kept[0].severity),
+            (rule.id(), Severity::Warning)
+        );
+        config.severity = Some(Severity::Error);
+        assert_eq!(stamp(found, rule, &config)[0].severity, Severity::Error);
+    }
+
+    #[test]
+    fn io_reason_drops_the_os_error_suffix() {
+        let error = std::io::Error::from_raw_os_error(2);
+        assert_eq!(io_reason(&error), "No such file or directory");
+        assert_eq!(io_reason(&std::io::Error::other("plain")), "plain");
+    }
+}
