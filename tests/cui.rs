@@ -232,3 +232,76 @@ fn c_5_c_6_c_7_directory_walk_reports_errors_in_path_order() {
         )
     );
 }
+
+/// Two files whose findings exercise ordering by file, line and rule ID.
+fn skipped_levels(name: &str) -> Sandbox {
+    let sandbox = Sandbox::new(name);
+    sandbox
+        .write("a.md", "# A\n### B\n")
+        .write("b.md", "# A\n### B\n#### C\n##### D\n");
+    sandbox
+}
+
+#[test]
+fn c_13_c_17_c_20_findings_are_formatted_ordered_and_errors_exit_1() {
+    let sandbox = skipped_levels("c_13_c_17_c_20");
+    assert_eq!(
+        sandbox.run(&["b.md", "a.md"]),
+        out(
+            "b.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]\n\
+             b.md:4:1: warning: empty section 'D' [heading-content-alignment]\n\
+             a.md:2:1: warning: empty section 'B' [heading-content-alignment]\n\
+             a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]\n",
+            1
+        )
+    );
+}
+
+#[test]
+fn c_26_severity_replaces_the_severity_of_every_finding_of_the_rule() {
+    let sandbox = skipped_levels("c_26_severity");
+    sandbox.write(
+        "md-lint.toml",
+        "[rules.heading-hierarchy]\nseverity = \"warning\"\n[rules.heading-content-alignment]\nseverity = \"error\"\n",
+    );
+    assert_eq!(
+        sandbox.run(&["a.md"]),
+        out(
+            "a.md:2:1: error: empty section 'B' [heading-content-alignment]\n\
+             a.md:2:1: warning: heading level skipped (1 -> 3) [heading-hierarchy]\n",
+            1
+        )
+    );
+}
+
+#[test]
+fn c_26_c_19_disabled_rule_reports_nothing() {
+    let sandbox = skipped_levels("c_26_enabled");
+    sandbox.write(
+        "md-lint.toml",
+        "[rules.heading-hierarchy]\nenabled = false\n",
+    );
+    assert_eq!(
+        sandbox.run(&["a.md"]),
+        out(
+            "a.md:2:1: warning: empty section 'B' [heading-content-alignment]\n",
+            0
+        )
+    );
+}
+
+#[test]
+fn c_28_rule_option_runs_a_disabled_rule() {
+    let sandbox = skipped_levels("c_28");
+    sandbox.write(
+        "md-lint.toml",
+        "[rules.heading-hierarchy]\nenabled = false\n",
+    );
+    assert_eq!(
+        sandbox.run(&["--rule", "heading-hierarchy", "a.md"]),
+        out(
+            "a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]\n",
+            1
+        )
+    );
+}

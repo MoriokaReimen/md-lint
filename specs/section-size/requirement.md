@@ -15,7 +15,7 @@ Rule `section-size`. A section that is too long fills the context window and spl
 - FR-1: The estimated token count of a body is `ceil(A / 4) + N`, where `A` is the number of ASCII characters and `N` the number of non-ASCII characters in the body, line breaks excluded. Code blocks count.
 - FR-2: A section whose body has more estimated tokens than `max_tokens` is reported as `section too long (<tokens> tokens > <max_tokens>)`, severity `warning`, at the heading's line, column 1.
 - FR-3: Option `max_tokens` (integer, default `1000`) sets the FR-2 limit.
-- FR-4: A section whose body has at least 1 and fewer than `min_lines` non-blank lines is reported as `section too short (<lines> lines < <min_lines>)`, severity `warning`, at the heading's line, column 1.
+- FR-4: A section whose body has at least 1 and fewer than `min_lines` non-blank lines is reported as `section too short (<lines> lines < <min_lines>)`, severity `warning`, at the heading's line, column 1. A section reported by FR-2 is not also reported by FR-4.
 - FR-5: FR-4 does not report a section that is directly followed by a heading of a deeper level (an introduction to its subsections).
 - FR-6: Option `min_lines` (integer, default `3`) sets the FR-4 limit.
 - FR-7: Text before the first heading is not a section.
