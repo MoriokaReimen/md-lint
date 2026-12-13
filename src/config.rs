@@ -299,14 +299,16 @@ impl Config {
 
     /// The first [`Config::exclude`] entry that matches the file displayed as `path` and,
     /// with every leading `./` removed, differs from the file's own entry
-    /// ([`exclude_entry`]), or `None` (spec tui FR-85).
-    pub fn excluding_pattern(&self, path: &str) -> Option<&str> {
+    /// ([`exclude_entry`]) and from every entry of `besides`, or `None` (spec tui FR-85).
+    /// `besides` holds the directory entries ([`exclude_dir_entry`]) that do not count.
+    pub fn excluding_pattern(&self, path: &str, besides: &[String]) -> Option<&str> {
         let own = exclude_entry(path);
         let path = trim_dot_slash(path);
+        let counts = |entry: &str| entry != own && !besides.iter().any(|skip| skip == entry);
         self.exclude
             .iter()
             .zip(&self.exclude_globs)
-            .find(|(entry, glob)| trim_dot_slash(entry) != own && glob.is_match(path))
+            .find(|(entry, glob)| counts(trim_dot_slash(entry)) && glob.is_match(path))
             .map(|(entry, _)| entry.as_str())
     }
 
@@ -380,6 +382,17 @@ pub fn exclude_entry(path: &str) -> String {
         entry.push(c);
     }
     entry
+}
+
+/// The `exclude` entry of a directory (spec tui FR-87): `<prefix>**`, which matches every
+/// file inside the directory and no other file (contract C-39).
+///
+/// `prefix` is the part of the displayed path (contract C-6) of the files inside the
+/// directory up to and including the `/` after the directory. Every leading `./` is
+/// removed and the rest is escaped as in [`exclude_entry`]. `"./docs/"` gives
+/// `"docs/**"`, `"./"` gives `"**"` and `"d[1]/"` gives `"d\[1\]/**"`.
+pub fn exclude_dir_entry(prefix: &str) -> String {
+    exclude_entry(prefix) + "**"
 }
 
 /// Compiles one `exclude` entry, leading `./` removed, as a glob pattern (contract C-39):
@@ -1180,5 +1193,49 @@ mod tests {
                 term.variants
             );
         }
+    }
+
+    // --- spec tui FR-87: the `exclude` entry of a directory ---
+
+    #[test]
+    fn tui_fr_87_dir_entry_is_the_prefix_followed_by_two_stars() {
+        assert_eq!(exclude_dir_entry("docs/"), "docs/**");
+        assert_eq!(exclude_dir_entry("docs/sub/"), "docs/sub/**");
+    }
+
+    #[test]
+    fn tui_fr_87_dir_entry_drops_every_leading_dot_slash() {
+        assert_eq!(exclude_dir_entry("./"), "**");
+        assert_eq!(exclude_dir_entry("././"), "**");
+        assert_eq!(exclude_dir_entry("./docs/"), "docs/**");
+        assert_eq!(exclude_dir_entry("././docs/"), "docs/**");
+        // Only leading `./` is removed; a dot directory keeps its name.
+        assert_eq!(exclude_dir_entry("./.docs/"), ".docs/**");
+        assert_eq!(exclude_dir_entry("docs/./sub/"), "docs/./sub/**");
+    }
+
+    #[test]
+    fn tui_fr_87_dir_entry_escapes_glob_characters() {
+        assert_eq!(exclude_dir_entry("d[1]/"), r"d\[1\]/**");
+        assert_eq!(exclude_dir_entry(r"./a*?{}\b/"), r"a\*\?\{\}\\b/**");
+    }
+
+    #[test]
+    fn tui_fr_87_dir_entry_matches_only_the_files_inside_the_directory() {
+        let entry = exclude_dir_entry("./d[1]/");
+        let config = Config::parse(&format!("exclude = ['{entry}']\n")).unwrap();
+        assert!(config.excludes("./d[1]/a.md"));
+        assert!(config.excludes("d[1]/sub/b.md"));
+        assert!(!config.excludes("./d1/a.md"));
+        assert!(!config.excludes("./d[1].md"));
+        assert!(!config.excludes("./x/d[1]/a.md"));
+    }
+
+    #[test]
+    fn tui_fr_87_dir_entry_of_the_dot_target_matches_every_file() {
+        let entry = exclude_dir_entry("./");
+        let config = Config::parse(&format!("exclude = ['{entry}']\n")).unwrap();
+        assert!(config.excludes("./a.md"));
+        assert!(config.excludes("./docs/sub/c.md"));
     }
 }
