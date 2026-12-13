@@ -1,5 +1,7 @@
 # md-lint
 
+![md-lint icon](assets/icon.svg)
+
 A Markdown linter for documents that are read by both AI models and people.
 
 md-lint checks Markdown written in Japanese or English. It reports problems that make a document hard for people to read or hard for an AI model to use.
@@ -116,7 +118,9 @@ The full requirements of each rule, including its options and defaults, are in [
 
 ## Configuration
 
-md-lint reads `.md-lint.toml` from the current directory, or the file given with `--config`. Without a configuration file, every rule uses its defaults. Run `md-lint --init` to write a commented `.md-lint.toml` that lists every rule with its default options; it exits with code 2 if the file already exists. A lint run without `--config` also writes this file when `.md-lint.toml` is missing, and prints `md-lint: created .md-lint.toml` to stderr.
+md-lint reads `.md-lint.toml` from the current directory, or the file given with `--config`. Without a configuration file, every rule uses its defaults. Run `md-lint --init` to write a commented `.md-lint.toml` that lists every rule with its default options; it exits with code 2 if the file already exists.
+
+A lint run without `--config` also writes this file when `.md-lint.toml` is missing, and prints `md-lint: created .md-lint.toml` to stderr.
 
 Each rule is configured in a `[rules.<rule-id>]` table. Every rule accepts these keys:
 

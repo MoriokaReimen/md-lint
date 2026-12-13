@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2c3e50" />
+      <stop offset="100%" stop-color="#1a252f" />
+    </linearGradient>
+
+    
+    <linearGradient id="docGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#4b6175" />
+      <stop offset="100%" stop-color="#344656" />
+    </linearGradient>
+
+    
+    <linearGradient id="lensGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7fe7ff" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.1" />
+    </linearGradient>
+
+    
+    <linearGradient id="checkGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6ee7b7" />
+      <stop offset="100%" stop-color="#10b981" />
+    </linearGradient>
+
+    
+    <filter id="shadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#0b1117" flood-opacity="0.45" />
+    </filter>
+
+    
+    <filter id="glow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="0" stdDeviation="8" flood-color="#34d399" flood-opacity="0.6" />
+    </filter>
+  </defs>
+
+  
+  <rect x="32" y="32" width="448" height="448" rx="96" fill="url(#bgGrad)" />
+
+  
+  <rect x="148" y="102" width="216" height="296" rx="22" fill="#5c7082" opacity="0.45" transform="rotate(-8 256 256)" />
+
+  
+  <g filter="url(#shadow)">
+    <path d="M168 104 H296 L352 160 V386 C352 398 342 408 330 408 H168 C156 408 146 398 146 386 V126 C146 114 156 104 168 104 Z" fill="url(#docGrad)" stroke="#738b9f" stroke-width="2" />
+    
+    <path d="M296 104 V146 C296 154 302 160 310 160 H352 Z" fill="#6f8699" />
+  </g>
+
+  
+  <g fill="#f1f5f9">
+    
+    <path d="M174 188 V138 H189 L204 162 L219 138 H234 V188 H220 V160 L204 184 L188 160 V188 Z" />
+    
+    <path d="M262 138 H276 V164 H288 L269 188 L250 164 H262 Z" />
+  </g>
+
+  
+  <g stroke="#7890a4" stroke-width="7" stroke-linecap="round">
+    <line x1="176" y1="222" x2="245" y2="222" />
+    <line x1="176" y1="244" x2="275" y2="244" />
+    <line x1="176" y1="266" x2="262" y2="266" />
+    <line x1="176" y1="288" x2="288" y2="288" />
+    <line x1="176" y1="310" x2="255" y2="310" />
+    <line x1="176" y1="332" x2="232" y2="332" />
+  </g>
+
+  
+  <g transform="translate(306, 212) rotate(35)" fill="#cbd5e1">
+    
+    <rect x="-3" y="-34" width="6" height="32" rx="3" />
+    
+    <rect x="-10" y="-4" width="20" height="5" rx="2" fill="#94a3b8" />
+    
+    <path d="M-11 2 H11 L16 24 H8 L6 16 L4 24 H-4 L-6 16 L-8 24 H-16 Z" />
+  </g>
+  
+  <path d="M276 196 L279 203 L286 206 L279 209 L276 216 L273 209 L266 206 L273 203 Z" fill="#e2e8f0" />
+
+  
+  <text x="272" y="384" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="30" font-weight="bold" fill="#94a3b8" letter-spacing="1">.md</text>
+
+  
+  <g filter="url(#shadow)">
+    
+    <line x1="175" y1="322" x2="132" y2="365" stroke="#1e293b" stroke-width="18" stroke-linecap="round" />
+    <line x1="175" y1="322" x2="132" y2="365" stroke="#475569" stroke-width="12" stroke-linecap="round" />
+    
+    <circle cx="212" cy="285" r="52" fill="url(#lensGrad)" />
+    
+    <circle cx="212" cy="285" r="52" fill="none" stroke="#67e8f9" stroke-width="9" />
+    <circle cx="212" cy="285" r="46" fill="none" stroke="#cffafe" stroke-width="2" opacity="0.7" />
+    
+    <path d="M180 264 A38 38 0 0 1 224 249" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" opacity="0.65" />
+  </g>
+
+  
+  <g filter="url(#glow)">
+    <path d="M294 294 L322 322 L386 258" fill="none" stroke="url(#checkGrad)" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" />
+  </g>
+</svg>
