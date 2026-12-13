@@ -28,27 +28,27 @@ Overrides contract C-33: term matching is case-sensitive.
 - FR-9: (Removed: see config-dictionary FR-5.)
 
 ## Acceptance Criteria
-- AC-1 (FR-1, FR-3, FR-4): Given `md-lint.toml` = `"[[terms]]\npreferred = \"サーバー\"\nvariants = [\"サーバ\"]\n"` and `a.md` = `"サーバを起動し、サーバーを止める。\n"`. When `md-lint --rule word-lint a.md`, then stdout is `a.md:1:1: warning: 'サーバ' should be 'サーバー' [word-lint]` and exit code is 0.
-- AC-2 (FR-3, FR-4): Given `md-lint.toml` = `"[[terms]]\npreferred = \"GitHub\"\nvariants = [\"Github\", \"github\"]\n"` and `a.md` = `"Use Github, github, GITHUB and GitHub. Githubber.\n"`, when `md-lint --rule word-lint a.md`, then stdout is
+- AC-1 (FR-1, FR-3, FR-4): Given `.md-lint.toml` = `"[[terms]]\npreferred = \"サーバー\"\nvariants = [\"サーバ\"]\n"` and `a.md` = `"サーバを起動し、サーバーを止める。\n"`. When `md-lint --rule word-lint a.md`, then stdout is `a.md:1:1: warning: 'サーバ' should be 'サーバー' [word-lint]` and exit code is 0.
+- AC-2 (FR-3, FR-4): Given `.md-lint.toml` = `"[[terms]]\npreferred = \"GitHub\"\nvariants = [\"Github\", \"github\"]\n"` and `a.md` = `"Use Github, github, GITHUB and GitHub. Githubber.\n"`, when `md-lint --rule word-lint a.md`, then stdout is
   ```text
   a.md:1:5: warning: 'Github' should be 'GitHub' [word-lint]
   a.md:1:13: warning: 'github' should be 'GitHub' [word-lint]
   ```
   and exit code is 0.
-- AC-3 (FR-3): Given the `md-lint.toml` of AC-1 and `a.md` = ``"`サーバ`\n\n```\nサーバ\n```\n"``, when `md-lint --rule word-lint a.md`, then stdout is empty and exit code is 0.
-- AC-4 (FR-4): Given the `md-lint.toml` of AC-1, `a.md` = `"# サーバ\n"` and `b.md` = `"ok\n\nサーバ管理\n"`, when `md-lint --rule word-lint a.md b.md`, then stdout is
+- AC-3 (FR-3): Given the `.md-lint.toml` of AC-1 and `a.md` = ``"`サーバ`\n\n```\nサーバ\n```\n"``, when `md-lint --rule word-lint a.md`, then stdout is empty and exit code is 0.
+- AC-4 (FR-4): Given the `.md-lint.toml` of AC-1, `a.md` = `"# サーバ\n"` and `b.md` = `"ok\n\nサーバ管理\n"`, when `md-lint --rule word-lint a.md b.md`, then stdout is
   ```text
   a.md:1:3: warning: 'サーバ' should be 'サーバー' [word-lint]
   b.md:3:1: warning: 'サーバ' should be 'サーバー' [word-lint]
   ```
   and exit code is 0.
-- AC-5 (FR-1): Given no `md-lint.toml` and `a.md` = `"サーバ\n"`, when `md-lint --rule word-lint a.md`, then stdout is empty and exit code is 0.
-- AC-6 (FR-1): Given `conf/md-lint.toml` = the `md-lint.toml` of AC-1 and `a.md` = `"サーバ\n"`, when `md-lint --config conf/md-lint.toml --rule word-lint a.md`, then stdout is `a.md:1:1: warning: 'サーバ' should be 'サーバー' [word-lint]` and exit code is 0.
+- AC-5 (FR-1): Given no `.md-lint.toml` and `a.md` = `"サーバ\n"`, when `md-lint --rule word-lint a.md`, then stdout is empty and exit code is 0.
+- AC-6 (FR-1): Given `conf/md-lint.toml` = the `.md-lint.toml` of AC-1 and `a.md` = `"サーバ\n"`, when `md-lint --config conf/md-lint.toml --rule word-lint a.md`, then stdout is `a.md:1:1: warning: 'サーバ' should be 'サーバー' [word-lint]` and exit code is 0.
 - AC-7: (Removed: see config-dictionary AC-4 to AC-11.)
 - AC-8: (Removed: see config-dictionary AC-4 to AC-11.)
 - AC-9: (Removed: see config-dictionary AC-4 to AC-11.)
 - AC-10: (Removed: see config-dictionary AC-4 to AC-11.)
-- AC-11 (FR-1): Given `md-lint.toml` = `"[[terms]]\npreferred = \"サーバー\"\nvariants = [\"サーバ\"]\n[[acronyms]]\nname = \"RAG\"\nexpansion = \"検索拡張生成\"\n"` and `a.md` = `"サーバでRAGを使う。\n"`, when `md-lint --rule word-lint a.md`, then stdout is `a.md:1:1: warning: 'サーバ' should be 'サーバー' [word-lint]` and exit code is 0.
+- AC-11 (FR-1): Given `.md-lint.toml` = `"[[terms]]\npreferred = \"サーバー\"\nvariants = [\"サーバ\"]\n[[acronyms]]\nname = \"RAG\"\nexpansion = \"検索拡張生成\"\n"` and `a.md` = `"サーバでRAGを使う。\n"`, when `md-lint --rule word-lint a.md`, then stdout is `a.md:1:1: warning: 'サーバ' should be 'サーバー' [word-lint]` and exit code is 0.
 - AC-12: (Removed: see config-dictionary AC-4 to AC-11.)
 - AC-13: (Removed: see config-dictionary AC-4 to AC-11.)
 - AC-14: (Removed: see config-dictionary AC-4 to AC-11.)

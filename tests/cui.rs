@@ -73,7 +73,7 @@ fn ac_4_list_rules() {
 #[test]
 fn ac_5_list_rules_marks_disabled() {
     let sandbox = Sandbox::new("cui_ac_5");
-    sandbox.write("md-lint.toml", "[rules.secret-pattern]\nenabled = false\n");
+    sandbox.write(".md-lint.toml", "[rules.secret-pattern]\nenabled = false\n");
     let expected = RULES.replace("secret-pattern\n", "secret-pattern (disabled)\n");
     assert_eq!(sandbox.run(&["--list-rules"]), out(&expected, 0));
 }
@@ -173,11 +173,11 @@ fn c_24_config_option_names_the_file() {
 fn c_27_invalid_config_unknown_rule() {
     let sandbox = Sandbox::new("c_27_rule");
     sandbox
-        .write("md-lint.toml", "[rules.nope]\n")
+        .write(".md-lint.toml", "[rules.nope]\n")
         .write("a.md", "x\n");
     assert_eq!(
         sandbox.run(&["a.md"]),
-        err("md-lint: md-lint.toml: invalid config: unknown rule 'nope'\n")
+        err("md-lint: .md-lint.toml: invalid config: unknown rule 'nope'\n")
     );
 }
 
@@ -185,11 +185,11 @@ fn c_27_invalid_config_unknown_rule() {
 fn c_27_invalid_config_unknown_key() {
     let sandbox = Sandbox::new("c_27_key");
     sandbox
-        .write("md-lint.toml", "[rules.word-lint]\nbogus = 1\n")
+        .write(".md-lint.toml", "[rules.word-lint]\nbogus = 1\n")
         .write("a.md", "x\n");
     assert_eq!(
         sandbox.run(&["a.md"]),
-        err("md-lint: md-lint.toml: invalid config: unknown key 'rules.word-lint.bogus'\n")
+        err("md-lint: .md-lint.toml: invalid config: unknown key 'rules.word-lint.bogus'\n")
     );
 }
 
@@ -197,19 +197,19 @@ fn c_27_invalid_config_unknown_key() {
 fn c_27_invalid_config_wrong_type_and_bad_toml() {
     let sandbox = Sandbox::new("c_27_type");
     sandbox
-        .write("md-lint.toml", "[rules.word-lint]\nenabled = 1\n")
+        .write(".md-lint.toml", "[rules.word-lint]\nenabled = 1\n")
         .write("a.md", "x\n");
     assert_eq!(
         sandbox.run(&["a.md"]),
         err(
-            "md-lint: md-lint.toml: invalid config: invalid value for 'rules.word-lint.enabled': expected boolean\n"
+            "md-lint: .md-lint.toml: invalid config: invalid value for 'rules.word-lint.enabled': expected boolean\n"
         )
     );
-    sandbox.write("md-lint.toml", "[rules\n");
+    sandbox.write(".md-lint.toml", "[rules\n");
     let run = sandbox.run(&["a.md"]);
     assert!(
         run.stderr
-            .starts_with("md-lint: md-lint.toml: invalid config: "),
+            .starts_with("md-lint: .md-lint.toml: invalid config: "),
         "{}",
         run.stderr
     );
@@ -262,7 +262,7 @@ fn c_13_c_17_c_20_findings_are_formatted_ordered_and_errors_exit_1() {
 fn c_26_severity_replaces_the_severity_of_every_finding_of_the_rule() {
     let sandbox = skipped_levels("c_26_severity");
     sandbox.write(
-        "md-lint.toml",
+        ".md-lint.toml",
         "[rules.heading-hierarchy]\nseverity = \"warning\"\n[rules.heading-content-alignment]\nseverity = \"error\"\n",
     );
     assert_eq!(
@@ -279,7 +279,7 @@ fn c_26_severity_replaces_the_severity_of_every_finding_of_the_rule() {
 fn c_26_c_19_disabled_rule_reports_nothing() {
     let sandbox = skipped_levels("c_26_enabled");
     sandbox.write(
-        "md-lint.toml",
+        ".md-lint.toml",
         "[rules.heading-hierarchy]\nenabled = false\n",
     );
     assert_eq!(
@@ -295,7 +295,7 @@ fn c_26_c_19_disabled_rule_reports_nothing() {
 fn c_28_rule_option_runs_a_disabled_rule() {
     let sandbox = skipped_levels("c_28");
     sandbox.write(
-        "md-lint.toml",
+        ".md-lint.toml",
         "[rules.heading-hierarchy]\nenabled = false\n",
     );
     assert_eq!(

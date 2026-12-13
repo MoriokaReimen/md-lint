@@ -26,7 +26,7 @@ Every finding has severity `warning`.
 - AC-1 (FR-1, FR-2): Given `a.md` = 401 `a` characters followed by `"\n"`, when `md-lint --rule paragraph-nesting a.md`, then stdout is `a.md:1:1: warning: paragraph too long (401 chars > 400) [paragraph-nesting]` and exit code is 0.
 - AC-2 (FR-1, FR-2): Given `a.md` = 200 `a` characters, `"\n"`, 200 `い` characters and `"\n"`. When `md-lint --rule paragraph-nesting a.md`, then stdout is empty and exit code is 0.
 - AC-3 (FR-1, FR-2): Given `a.md` = `"- "` followed by 401 `x` characters and `"\n"`, when `md-lint --rule paragraph-nesting a.md`, then stdout is `a.md:1:3: warning: paragraph too long (401 chars > 400) [paragraph-nesting]` and exit code is 0.
-- AC-4 (FR-3): Given `md-lint.toml` = `"[rules.paragraph-nesting]\nmax_paragraph_chars = 5\n"` and `a.md` = `"abc\n  def\n"`, when `md-lint --rule paragraph-nesting a.md`, then stdout is `a.md:1:1: warning: paragraph too long (6 chars > 5) [paragraph-nesting]` and exit code is 0.
+- AC-4 (FR-3): Given `.md-lint.toml` = `"[rules.paragraph-nesting]\nmax_paragraph_chars = 5\n"` and `a.md` = `"abc\n  def\n"`, when `md-lint --rule paragraph-nesting a.md`, then stdout is `a.md:1:1: warning: paragraph too long (6 chars > 5) [paragraph-nesting]` and exit code is 0.
 - AC-5 (FR-4, FR-5): Given `a.md` = `"- a\n  - b\n    - c\n      - d\n      - e\n"`, when `md-lint --rule paragraph-nesting a.md`, then stdout is `a.md:4:7: warning: list nested too deeply (depth 4 > 3) [paragraph-nesting]` and exit code is 0.
 - AC-6 (FR-5): Given `a.md` = `"- a\n  - b\n    - c\n"`, when `md-lint --rule paragraph-nesting a.md`, then stdout is empty and exit code is 0.
 - AC-7 (FR-4, FR-5): Given `a.md` = `"1. a\n   - b\n     1. c\n        - d\n"`, when `md-lint --rule paragraph-nesting a.md`, then stdout is `a.md:4:9: warning: list nested too deeply (depth 4 > 3) [paragraph-nesting]` and exit code is 0.
@@ -36,7 +36,7 @@ Every finding has severity `warning`.
   a.md:5:9: warning: list nested too deeply (depth 5 > 3) [paragraph-nesting]
   ```
   and exit code is 0.
-- AC-9 (FR-6): Given `md-lint.toml` = `"[rules.paragraph-nesting]\nmax_list_depth = 1\n"` and `a.md` = `"- a\n  - b\n"`, when `md-lint --rule paragraph-nesting a.md`, then stdout is `a.md:2:3: warning: list nested too deeply (depth 2 > 1) [paragraph-nesting]` and exit code is 0.
+- AC-9 (FR-6): Given `.md-lint.toml` = `"[rules.paragraph-nesting]\nmax_list_depth = 1\n"` and `a.md` = `"- a\n  - b\n"`, when `md-lint --rule paragraph-nesting a.md`, then stdout is `a.md:2:3: warning: list nested too deeply (depth 2 > 1) [paragraph-nesting]` and exit code is 0.
 
 ## Out of Scope
 - Splitting paragraphs or flattening lists.

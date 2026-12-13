@@ -5,21 +5,21 @@ mod common;
 
 use common::{Run, Sandbox, out};
 
-/// A sandbox with the given `md-lint.toml` and `a.md`.
+/// A sandbox with the given `.md-lint.toml` and `a.md`.
 fn sandbox(name: &str, config: &str, markdown: &str) -> Sandbox {
     let sandbox = Sandbox::new(name);
     sandbox
-        .write("md-lint.toml", config)
+        .write(".md-lint.toml", config)
         .write("a.md", markdown);
     sandbox
 }
 
-/// A run with empty stdout, `md-lint: md-lint.toml: invalid config: <detail>` on stderr
+/// A run with empty stdout, `md-lint: .md-lint.toml: invalid config: <detail>` on stderr
 /// and exit code 2 (contract C-27).
 fn invalid(detail: &str) -> Run {
     Run {
         stdout: String::new(),
-        stderr: format!("md-lint: md-lint.toml: invalid config: {detail}\n"),
+        stderr: format!("md-lint: .md-lint.toml: invalid config: {detail}\n"),
         code: Some(2),
     }
 }

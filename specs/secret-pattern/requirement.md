@@ -69,7 +69,7 @@ Overrides contract C-29 and C-30: this rule scans every line of the file, frontm
   a.md:1:24: warning: private IP address '192.168.0.10' [secret-pattern]
   ```
   and exit code is 0.
-- AC-10 (FR-8): Given `md-lint.toml` = `"[rules.secret-pattern]\nallow = [\"taro@corp.co.jp\"]\n"` and the `a.md` of AC-8, when `md-lint --rule secret-pattern a.md`, then stdout is empty and exit code is 0.
+- AC-10 (FR-8): Given `.md-lint.toml` = `"[rules.secret-pattern]\nallow = [\"taro@corp.co.jp\"]\n"` and the `a.md` of AC-8, when `md-lint --rule secret-pattern a.md`, then stdout is empty and exit code is 0.
 
 ## Out of Scope
 - Entropy-based secret detection and verifying keys against providers.

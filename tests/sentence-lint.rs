@@ -6,12 +6,12 @@ use common::{Run, Sandbox, out};
 
 const TOO_LONG: &str = "a.md:1:1: warning: sentence too long (101 chars > 100) [sentence-lint]\n";
 
-/// Runs `md-lint --rule sentence-lint a.md` on `markdown`, with `config` as `md-lint.toml`
+/// Runs `md-lint --rule sentence-lint a.md` on `markdown`, with `config` as `.md-lint.toml`
 /// when given.
 fn lint(name: &str, config: Option<&str>, markdown: &str) -> Run {
     let sandbox = Sandbox::new(name);
     if let Some(config) = config {
-        sandbox.write("md-lint.toml", config);
+        sandbox.write(".md-lint.toml", config);
     }
     sandbox.write("a.md", markdown);
     sandbox.run(&["--rule", "sentence-lint", "a.md"])

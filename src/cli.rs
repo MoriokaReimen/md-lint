@@ -21,7 +21,7 @@ use crate::tui::App;
 const USAGE: &str = "Usage: md-lint [OPTIONS] [PATH]...";
 
 /// The configuration file used when `--config` is not given (contract C-24).
-const DEFAULT_CONFIG: &str = "md-lint.toml";
+const DEFAULT_CONFIG: &str = ".md-lint.toml";
 
 /// The TODO file written by `--todo` when `--todo-file` is not given (spec `todo-output` FR-1).
 const DEFAULT_TODO: &str = "todo.md";
@@ -30,7 +30,7 @@ const DEFAULT_TODO: &str = "todo.md";
 #[derive(Debug, Parser)]
 #[command(name = "md-lint", version, about = None, long_about = None)]
 pub struct Args {
-    /// Configuration file (default: md-lint.toml in the current directory)
+    /// Configuration file (default: .md-lint.toml in the current directory)
     #[arg(long, value_name = "FILE")]
     pub config: Option<String>,
 
@@ -92,12 +92,7 @@ async fn execute(args: Args) -> Result<ExitCode, String> {
         print!("{}", rule_list(&config));
         return Ok(ExitCode::SUCCESS);
     }
-    if let Some(id) = args.rules.iter().find(|id| rules::find(id).is_none()) {
-        return Err(format!("unknown rule '{id}'"));
-    }
-    if args.paths.is_empty() {
-        return Err(format!("no input paths\n{USAGE}"));
-    }
+    check_lint_args(&args)?;
     let mut settings = Settings {
         config,
         only: args.rules,
@@ -106,7 +101,36 @@ async fn execute(args: Args) -> Result<ExitCode, String> {
     let outcome = runner::lint(&args.paths, Arc::new(settings)).await;
     let code = report(&outcome);
     write_todo(args.todo, args.todo_file, &outcome)?;
+    create_missing_config(args.config.is_some(), &outcome)?;
     Ok(code)
+}
+
+/// Checks the arguments of a lint run: every `--rule` names a known rule and at least one
+/// PATH is given (spec `cui`).
+///
+/// # Errors
+/// Returns `unknown rule '<id>'` or the usage error `no input paths`, in that order.
+fn check_lint_args(args: &Args) -> Result<(), String> {
+    if let Some(id) = args.rules.iter().find(|id| rules::find(id).is_none()) {
+        return Err(format!("unknown rule '{id}'"));
+    }
+    if args.paths.is_empty() {
+        return Err(format!("no input paths\n{USAGE}"));
+    }
+    Ok(())
+}
+
+/// After a lint run without `--config` (`config_given` false) whose exit code is 0 or 1,
+/// writes the default configuration to `.md-lint.toml` when it is missing (spec `init`
+/// FR-8 to FR-10). The exit code of the run stays unchanged.
+///
+/// # Errors
+/// Returns `.md-lint.toml: <reason>` when the file cannot be written (FR-11).
+fn create_missing_config(config_given: bool, outcome: &Outcome) -> Result<(), String> {
+    if config_given || exit_code(outcome) == 2 || Path::new(DEFAULT_CONFIG).exists() {
+        return Ok(());
+    }
+    write_default_config(DEFAULT_CONFIG).map(drop)
 }
 
 /// Writes the TODO file when `--todo` or `--todo-file` asks for one (spec `todo-output`
@@ -173,10 +197,10 @@ fn tui_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::
     Ok(())
 }
 
-/// The configuration `--init` writes: the repository's `md-lint.toml`, embedded at build
+/// The configuration `--init` writes: the repository's `.md-lint.toml`, embedded at build
 /// time (spec `init` FR-3).
 pub fn default_config() -> &'static str {
-    include_str!("../md-lint.toml")
+    include_str!("../.md-lint.toml")
 }
 
 /// Writes [`default_config`] to `file` without overwriting it (spec `init` FR-1, FR-2) and
@@ -301,7 +325,7 @@ mod tests {
 
     #[test]
     fn init_fr_3_default_config_is_the_repository_file() {
-        let repo = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/md-lint.toml"));
+        let repo = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/.md-lint.toml"));
         assert_eq!(default_config(), repo);
     }
 

@@ -42,7 +42,7 @@ fn ac_3_body_of_exactly_max_tokens_is_not_reported() {
 #[test]
 fn ac_4_max_tokens_option_sets_the_limit() {
     let sandbox = Sandbox::new("section_size_ac_4");
-    sandbox.write("md-lint.toml", "[rules.section-size]\nmax_tokens = 2\n");
+    sandbox.write(".md-lint.toml", "[rules.section-size]\nmax_tokens = 2\n");
     sandbox.write("a.md", "# A\nabcdefghijkl\nb\nc\n");
     assert_eq!(
         sandbox.run(&ARGS),
@@ -83,7 +83,7 @@ fn ac_7_introduction_before_deeper_heading_is_not_reported() {
 #[test]
 fn ac_8_min_lines_option_sets_the_limit() {
     let sandbox = Sandbox::new("section_size_ac_8");
-    sandbox.write("md-lint.toml", "[rules.section-size]\nmin_lines = 1\n");
+    sandbox.write(".md-lint.toml", "[rules.section-size]\nmin_lines = 1\n");
     sandbox.write("a.md", "# A\nonly\n");
     assert_eq!(sandbox.run(&ARGS), out("", 0));
 }

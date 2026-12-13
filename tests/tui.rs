@@ -59,10 +59,10 @@ fn ac_2_fr_3_names_the_first_conflicting_option() {
 #[test]
 fn ac_3_invalid_config_is_reported_before_the_screen_opens() {
     let sandbox = Sandbox::new("tui_ac_3");
-    sandbox.write("md-lint.toml", "[rules.nope]\n");
+    sandbox.write(".md-lint.toml", "[rules.nope]\n");
     assert_eq!(
         sandbox.run(&["--tui"]),
-        err("md-lint: md-lint.toml: invalid config: unknown rule 'nope'\n")
+        err("md-lint: .md-lint.toml: invalid config: unknown rule 'nope'\n")
     );
 }
 
@@ -70,12 +70,12 @@ fn ac_3_invalid_config_is_reported_before_the_screen_opens() {
 fn ac_3_fr_6_invalid_terms_are_reported_before_the_screen_opens() {
     let sandbox = Sandbox::new("tui_ac_3_dict");
     sandbox.write(
-        "md-lint.toml",
+        ".md-lint.toml",
         "[[terms]]\npreferred = \"A\"\nvariants = [\"A\"]\n",
     );
     assert_eq!(
         sandbox.run(&["--tui"]),
-        err("md-lint: md-lint.toml: invalid config: duplicate term 'A'\n")
+        err("md-lint: .md-lint.toml: invalid config: duplicate term 'A'\n")
     );
 }
 
@@ -83,24 +83,24 @@ fn ac_3_fr_6_invalid_terms_are_reported_before_the_screen_opens() {
 fn ac_3_fr_6_invalid_acronym_is_reported_before_the_screen_opens() {
     let sandbox = Sandbox::new("tui_ac_3_acronym");
     sandbox.write(
-        "md-lint.toml",
+        ".md-lint.toml",
         "[[acronyms]]\nname = \"Rag\"\nexpansion = \"x\"\n",
     );
     assert_eq!(
         sandbox.run(&["--tui"]),
-        err("md-lint: md-lint.toml: invalid config: invalid acronym 'Rag'\n")
+        err("md-lint: .md-lint.toml: invalid config: invalid acronym 'Rag'\n")
     );
 }
 
 const A_BAD: &str = "# A\n### B\n";
 
-/// `a.md` and `docs/b.md`, each `A_BAD`, with `md-lint.toml` = `config` (AC-57).
+/// `a.md` and `docs/b.md`, each `A_BAD`, with `.md-lint.toml` = `config` (AC-57).
 fn excluding(name: &str, config: &str) -> Sandbox {
     let sandbox = Sandbox::new(name);
     sandbox
         .write("a.md", A_BAD)
         .write("docs/b.md", A_BAD)
-        .write("md-lint.toml", config);
+        .write(".md-lint.toml", config);
     sandbox
 }
 
@@ -142,11 +142,11 @@ fn ac_58_c_40_exclude_must_be_an_array_of_strings() {
     let sandbox = Sandbox::new("tui_ac_58");
     sandbox
         .write("a.md", A_BAD)
-        .write("md-lint.toml", "exclude = \"a.md\"\n");
+        .write(".md-lint.toml", "exclude = \"a.md\"\n");
     assert_eq!(
         sandbox.run(&["a.md"]),
         err(
-            "md-lint: md-lint.toml: invalid config: invalid value for 'exclude': expected array of strings\n"
+            "md-lint: .md-lint.toml: invalid config: invalid value for 'exclude': expected array of strings\n"
         )
     );
 }
@@ -156,11 +156,11 @@ fn c_40_exclude_with_a_non_string_entry_is_invalid() {
     let sandbox = Sandbox::new("tui_c_40_entry");
     sandbox
         .write("a.md", A_BAD)
-        .write("md-lint.toml", "exclude = [\"a.md\", 1]\n");
+        .write(".md-lint.toml", "exclude = [\"a.md\", 1]\n");
     assert_eq!(
         sandbox.run(&["a.md"]),
         err(
-            "md-lint: md-lint.toml: invalid config: invalid value for 'exclude': expected array of strings\n"
+            "md-lint: .md-lint.toml: invalid config: invalid value for 'exclude': expected array of strings\n"
         )
     );
 }
@@ -173,6 +173,6 @@ fn ac_59_fr_83_c_5_plain_run_skips_dot_directories() {
         .write(".docs/b.md", A_BAD)
         .write(".git/c.md", A_BAD)
         .write(".hidden.md", A_BAD)
-        .write("md-lint.toml", "");
+        .write(".md-lint.toml", "");
     assert_eq!(sandbox.run(&["."]), out(&a_bad_findings("./a.md"), 1));
 }

@@ -11,7 +11,7 @@ Typical problems are broken structure, badly sized sections and token-wasting ma
 - 18 [rules](#rules) that check structure, syntax, prose, terms and secrets.
 - Japanese and English text in every rule.
 - Files are linted in parallel. Output order is always the same as in a sequential run.
-- Each rule can be configured in a TOML file (`md-lint.toml`).
+- Each rule can be configured in a TOML file (`.md-lint.toml`).
 - Optional TODO output: writes all findings to a Markdown task list.
 - A terminal UI for editing the configuration, including its dictionary of terms and acronyms, and for running lint.
 
@@ -37,13 +37,13 @@ md-lint [OPTIONS] [PATH]...
 
 Each `PATH` is a file or a directory. A file named on the command line is linted whatever its extension. A directory is searched recursively for `.md` files. Names that start with `.` are skipped.
 
-- `--config <FILE>`: Configuration file. The default is `md-lint.toml` in the current directory, if it exists.
+- `--config <FILE>`: Configuration file. The default is `.md-lint.toml` in the current directory, if it exists.
 - `--rule <RULE-ID>`: Run only this rule. Repeat it to run more rules.
 - `--todo`: Also write the findings to `todo.md` as a task list.
 - `--todo-file <FILE>`: Write the task list to `FILE` instead of `todo.md`. Implies `--todo`.
 - `--list-rules`: Print every rule ID and exit. Rules disabled in the configuration are marked `(disabled)`.
 - `--tui`: Open the terminal user interface.
-- `--init`: Write the default configuration to `md-lint.toml` (or the `--config` file) and exit. Never overwrites an existing file.
+- `--init`: Write the default configuration to `.md-lint.toml` (or the `--config` file) and exit. Never overwrites an existing file.
 - `-h`, `--help`: Print help.
 - `-V`, `--version`: Print the version.
 
@@ -116,7 +116,7 @@ The full requirements of each rule, including its options and defaults, are in [
 
 ## Configuration
 
-md-lint reads `md-lint.toml` from the current directory, or the file given with `--config`. Without a configuration file, every rule uses its defaults. Run `md-lint --init` to write a commented `md-lint.toml` that lists every rule with its default options; it exits with code 2 if the file already exists.
+md-lint reads `.md-lint.toml` from the current directory, or the file given with `--config`. Without a configuration file, every rule uses its defaults. Run `md-lint --init` to write a commented `.md-lint.toml` that lists every rule with its default options; it exits with code 2 if the file already exists. A lint run without `--config` also writes this file when `.md-lint.toml` is missing, and prints `md-lint: created .md-lint.toml` to stderr.
 
 Each rule is configured in a `[rules.<rule-id>]` table. Every rule accepts these keys:
 

@@ -32,11 +32,11 @@ Every finding has severity `warning` and is placed at the sentence's position.
 - AC-2 (FR-3): Given `a.md` = 99 `あ` characters followed by `"。\n"`, when `md-lint --rule sentence-lint a.md`, then stdout is empty and exit code is 0.
 - AC-3 (FR-1, FR-3): Given `a.md` = 60 `あ` characters, `"\n"`, 40 `い` characters and `"。\n"`. When `md-lint --rule sentence-lint a.md`, then stdout is `a.md:1:1: warning: sentence too long (101 chars > 100) [sentence-lint]` and exit code is 0.
 - AC-4 (FR-3): Given `a.md` = 60 `あ` characters, `"。"`, 60 `い` characters and `"。\n"`. When `md-lint --rule sentence-lint a.md`, then stdout is empty and exit code is 0.
-- AC-5 (FR-1, FR-4): Given `md-lint.toml` = `"[rules.sentence-lint]\nmax_chars = 8\n"` and `a.md` = `"詳細は[こちら](https://example.com/a/b/c)です。\n"`, when `md-lint --rule sentence-lint a.md`, then stdout is `a.md:1:1: warning: sentence too long (9 chars > 8) [sentence-lint]` and exit code is 0.
-- AC-6 (FR-1, FR-4): Given `md-lint.toml` = `"[rules.sentence-lint]\nmax_chars = 8\n"` and `a.md` = ``"値は`abcdefghijklmnop`です。\n"``, when `md-lint --rule sentence-lint a.md`, then stdout is empty and exit code is 0.
-- AC-7 (FR-4): Given `md-lint.toml` = `"[rules.sentence-lint]\nmax_chars = 3\n"` and `a.md` = `"# あいうえ\n"`, when `md-lint --rule sentence-lint a.md`, then stdout is `a.md:1:3: warning: sentence too long (4 chars > 3) [sentence-lint]` and exit code is 0.
+- AC-5 (FR-1, FR-4): Given `.md-lint.toml` = `"[rules.sentence-lint]\nmax_chars = 8\n"` and `a.md` = `"詳細は[こちら](https://example.com/a/b/c)です。\n"`, when `md-lint --rule sentence-lint a.md`, then stdout is `a.md:1:1: warning: sentence too long (9 chars > 8) [sentence-lint]` and exit code is 0.
+- AC-6 (FR-1, FR-4): Given `.md-lint.toml` = `"[rules.sentence-lint]\nmax_chars = 8\n"` and `a.md` = ``"値は`abcdefghijklmnop`です。\n"``, when `md-lint --rule sentence-lint a.md`, then stdout is empty and exit code is 0.
+- AC-7 (FR-4): Given `.md-lint.toml` = `"[rules.sentence-lint]\nmax_chars = 3\n"` and `a.md` = `"# あいうえ\n"`, when `md-lint --rule sentence-lint a.md`, then stdout is `a.md:1:3: warning: sentence too long (4 chars > 3) [sentence-lint]` and exit code is 0.
 - AC-8 (FR-2, FR-5): Given `a.md` = `"word "` repeated 30 times followed by `"end.\n"`, when `md-lint --rule sentence-lint a.md`, then stdout is `a.md:1:1: warning: sentence too long (31 words > 30) [sentence-lint]` and exit code is 0.
-- AC-9 (FR-6): Given `md-lint.toml` = `"[rules.sentence-lint]\nmax_words = 3\n"` and `a.md` = `"Short. This one is long.\n"`, when `md-lint --rule sentence-lint a.md`, then stdout is `a.md:1:8: warning: sentence too long (4 words > 3) [sentence-lint]` and exit code is 0.
+- AC-9 (FR-6): Given `.md-lint.toml` = `"[rules.sentence-lint]\nmax_words = 3\n"` and `a.md` = `"Short. This one is long.\n"`, when `md-lint --rule sentence-lint a.md`, then stdout is `a.md:1:8: warning: sentence too long (4 words > 3) [sentence-lint]` and exit code is 0.
 - AC-10 (FR-1): Given `a.md` = ``"```\n"`` followed by 200 `あ` characters and ``"\n```\n"``, when `md-lint --rule sentence-lint a.md`, then stdout is empty and exit code is 0.
 
 ## Out of Scope

@@ -57,7 +57,7 @@ This spec adds the commands that are not lint runs and states the exact usage er
   word-lint
   ```
   and exit code is 0.
-- AC-5 (FR-5): Given `md-lint.toml` = `"[rules.secret-pattern]\nenabled = false\n"`, when `md-lint --list-rules`, then:
+- AC-5 (FR-5): Given `.md-lint.toml` = `"[rules.secret-pattern]\nenabled = false\n"`, when `md-lint --list-rules`, then:
   - the stdout line for `secret-pattern` is `secret-pattern (disabled)`;
   - the other 17 lines are as in AC-4;
   - exit code is 0.

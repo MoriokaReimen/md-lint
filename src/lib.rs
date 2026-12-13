@@ -3,7 +3,7 @@
 //! Layers, from pure to I/O:
 //! - [`document`]: one parsed input file (lines, frontmatter, CommonMark events, prose, headings).
 //! - [`rules`]: one module per rule; each implements [`rules::Rule`] and is pure unless it says otherwise.
-//! - [`config`]: the `md-lint.toml` model and its validation.
+//! - [`config`]: the `.md-lint.toml` model and its validation.
 //! - [`runner`]: finds input files and lints them in parallel.
 //! - [`cli`]: argument parsing, printing and exit codes.
 //! - [`tui`]: the interactive terminal mode (`--tui`).

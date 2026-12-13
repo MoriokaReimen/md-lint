@@ -7,11 +7,11 @@ use common::{Sandbox, out};
 const SERVER_CONFIG: &str = "[[terms]]\npreferred = \"サーバー\"\nvariants = [\"サーバ\"]\n";
 const ARGS: [&str; 3] = ["--rule", "word-lint", "a.md"];
 
-/// A sandbox with the given `md-lint.toml` and `a.md`.
+/// A sandbox with the given `.md-lint.toml` and `a.md`.
 fn sandbox(name: &str, config: &str, markdown: &str) -> Sandbox {
     let sandbox = Sandbox::new(name);
     sandbox
-        .write("md-lint.toml", config)
+        .write(".md-lint.toml", config)
         .write("a.md", markdown);
     sandbox
 }

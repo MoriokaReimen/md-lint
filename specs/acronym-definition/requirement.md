@@ -32,7 +32,7 @@ Every finding has severity `warning`.
 - AC-2 (FR-2): Given `a.md` = `"RAG（検索拡張生成）を使う。RAGは便利。\n"`, when `md-lint --rule acronym-definition a.md`, then stdout is empty and exit code is 0.
 - AC-3 (FR-2): Given `a.md` = `"Retrieval-Augmented Generation (RAG) is used. RAG helps.\n"`, when `md-lint --rule acronym-definition a.md`, then stdout is empty and exit code is 0.
 - AC-4 (FR-4): Given `a.md` = `"Use the API and JSON.\n"`, when `md-lint --rule acronym-definition a.md`, then stdout is empty and exit code is 0.
-- AC-5 (FR-4, FR-6): Given `md-lint.toml` = `"[[acronyms]]\nname = \"RAG\"\nexpansion = \"Retrieval-Augmented Generation\"\n"` and the `a.md` of AC-1, when `md-lint --rule acronym-definition a.md`, then stdout is empty and exit code is 0.
+- AC-5 (FR-4, FR-6): Given `.md-lint.toml` = `"[[acronyms]]\nname = \"RAG\"\nexpansion = \"Retrieval-Augmented Generation\"\n"` and the `a.md` of AC-1, when `md-lint --rule acronym-definition a.md`, then stdout is empty and exit code is 0.
 - AC-6 (FR-1): Given `a.md` = `"# RAG\n\nRAG (Retrieval-Augmented Generation) is used.\n"`, when `md-lint --rule acronym-definition a.md`, then stdout is empty and exit code is 0.
 - AC-7 (FR-1): Given `a.md` = ``"`AST` and I use Go and X11.\n"``, when `md-lint --rule acronym-definition a.md`, then stdout is empty and exit code is 0.
 - AC-8 (FR-5): Given `a.md` = `"RAG (retrieval) is used. Rag and ＲＡＧ differ. rag is cloth.\n"`, when `md-lint --rule acronym-definition a.md`, then stdout is
@@ -41,7 +41,7 @@ Every finding has severity `warning`.
   a.md:1:34: warning: inconsistent acronym 'ＲＡＧ' (first written 'RAG' at line 1) [acronym-definition]
   ```
   and exit code is 0.
-- AC-9 (FR-6): Given `md-lint.toml` = `"[rules.acronym-definition]\nknown = [\"RAG\"]\n"` and the `a.md` of AC-1, when `md-lint --rule acronym-definition a.md`, then stdout is empty, stderr is `md-lint: md-lint.toml: invalid config: unknown key 'rules.acronym-definition.known'` and exit code is 2.
+- AC-9 (FR-6): Given `.md-lint.toml` = `"[rules.acronym-definition]\nknown = [\"RAG\"]\n"` and the `a.md` of AC-1, when `md-lint --rule acronym-definition a.md`, then stdout is empty, stderr is `md-lint: .md-lint.toml: invalid config: unknown key 'rules.acronym-definition.known'` and exit code is 2.
 - AC-10: (Removed: see config-dictionary AC-8.)
 - AC-11: (Removed: see config-dictionary AC-8.)
 

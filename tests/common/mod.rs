@@ -19,8 +19,17 @@ pub struct Sandbox {
 }
 
 impl Sandbox {
-    /// Creates an empty directory unique to `name` (use the test's name) and this process.
+    /// Creates a directory unique to `name` (use the test's name) and this process, holding
+    /// an empty `.md-lint.toml` (contract C-24: an AC that does not mention `.md-lint.toml`
+    /// assumes one exists, so a lint run creates no file and prints no `created` line).
     pub fn new(name: &str) -> Sandbox {
+        let sandbox = Sandbox::empty(name);
+        sandbox.write(".md-lint.toml", "");
+        sandbox
+    }
+
+    /// Creates an empty directory unique to `name` (use the test's name) and this process.
+    pub fn empty(name: &str) -> Sandbox {
         let dir = std::env::temp_dir().join(format!("md-lint-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

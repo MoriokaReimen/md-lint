@@ -47,7 +47,8 @@ Each feature spec defines one rule; its rule ID is the feature name.
 - C-23: A file that is not valid UTF-8 prints `md-lint: <path>: invalid UTF-8` to stderr. The other paths are still linted, and the exit code is 2.
 
 ### Configuration
-- C-24: `--config <FILE>` names the configuration file. Without it, `md-lint.toml` in the current directory is used if it exists. Otherwise every rule uses its defaults.
+- C-24: `--config <FILE>` names the configuration file. Without it, `.md-lint.toml` in the current directory is used if it exists. Otherwise every rule uses its defaults, and a lint run then creates `.md-lint.toml` (spec [init](init/requirement.md) FR-8 to FR-11).
+  An acceptance criterion in a feature spec that does not mention `.md-lint.toml` assumes an empty `.md-lint.toml` exists, so a lint run writes no file and prints no `created` line.
 - C-25: A `--config` file that does not exist prints `md-lint: <file>: No such file or directory` to stderr and exits with code 2 without linting.
 - C-26: Each rule is configured in a table `[rules.<rule-id>]`. Every rule accepts two keys:
   - `enabled` (boolean, default `true`).

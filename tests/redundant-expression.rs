@@ -76,7 +76,7 @@ fn ac_5_phrases_option_adds_entry() {
             "redundant_expression_ac_5",
             &[
                 (
-                    "md-lint.toml",
+                    ".md-lint.toml",
                     "[rules.redundant-expression.phrases]\n\"利用する\" = \"使う\"\n"
                 ),
                 ("a.md", "ツールを利用する。\n")
@@ -120,7 +120,7 @@ fn ac_8_max_nado_option_raises_limit() {
             "redundant_expression_ac_8",
             &[
                 (
-                    "md-lint.toml",
+                    ".md-lint.toml",
                     "[rules.redundant-expression]\nmax_nado = 2\n"
                 ),
                 ("a.md", NADO)
@@ -152,7 +152,7 @@ fn ac_10_vague_words_option_adds_word() {
             "redundant_expression_ac_10",
             &[
                 (
-                    "md-lint.toml",
+                    ".md-lint.toml",
                     "[rules.redundant-expression]\nvague_words = [\"適度\"]\n"
                 ),
                 ("a.md", "適度に休む。\n")

@@ -110,7 +110,7 @@ fn ac_10_max_empty_run_raises_the_limit() {
     let sandbox = Sandbox::new("cti_ac_10");
     sandbox
         .write(
-            "md-lint.toml",
+            ".md-lint.toml",
             "[rules.code-table-integrity]\nmax_empty_run = 2\n",
         )
         .write("a.md", AC_9);

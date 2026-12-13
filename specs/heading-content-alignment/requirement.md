@@ -27,7 +27,7 @@ Every finding has severity `warning` and is placed at the heading's line, column
 - AC-4 (FR-2, FR-3): Given `a.md` = `"# A\n\np1\n\np2\n\np3\n\np4\n\np5\n\np6\n\n## B\nx\n"`, when `md-lint --rule heading-content-alignment a.md`, then stdout is empty and exit code is 0.
 - AC-5 (FR-3): Given `a.md` = `"# A\nintro\n### B\n\np1\n\np2\n\np3\n\np4\n\np5\n\np6\n"`, when `md-lint --rule heading-content-alignment a.md`, then stdout is empty and exit code is 0.
 - AC-6 (FR-3): Given `a.md` = `"# A\n\n- a\n\n- b\n\n- c\n\n- d\n\n- e\n\n- f\n"`, when `md-lint --rule heading-content-alignment a.md`, then stdout is empty and exit code is 0.
-- AC-7 (FR-4): Given `md-lint.toml` = `"[rules.heading-content-alignment]\nmax_paragraphs = 1\n"` and `a.md` = `"# A\n\np1\n\np2\n"`, when `md-lint --rule heading-content-alignment a.md`, then stdout is `a.md:1:1: warning: section has 2 paragraphs but no subheadings [heading-content-alignment]` and exit code is 0.
+- AC-7 (FR-4): Given `.md-lint.toml` = `"[rules.heading-content-alignment]\nmax_paragraphs = 1\n"` and `a.md` = `"# A\n\np1\n\np2\n"`, when `md-lint --rule heading-content-alignment a.md`, then stdout is `a.md:1:1: warning: section has 2 paragraphs but no subheadings [heading-content-alignment]` and exit code is 0.
 
 ## Out of Scope
 - Sections that are short but not empty (rule `section-size`).

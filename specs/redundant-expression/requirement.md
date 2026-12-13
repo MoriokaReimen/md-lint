@@ -73,17 +73,17 @@ Every finding has severity `warning`.
   ```
   and exit code is 0.
 - AC-4 (FR-1): Given `a.md` = ``"`in order to`\n"``, when `md-lint --rule redundant-expression a.md`, then stdout is empty and exit code is 0.
-- AC-5 (FR-4): Given `md-lint.toml` = `"[rules.redundant-expression.phrases]\n\"利用する\" = \"使う\"\n"` and `a.md` = `"ツールを利用する。\n"`, when `md-lint --rule redundant-expression a.md`, then stdout is `a.md:1:5: warning: redundant expression '利用する' (use '使う') [redundant-expression]` and exit code is 0.
+- AC-5 (FR-4): Given `.md-lint.toml` = `"[rules.redundant-expression.phrases]\n\"利用する\" = \"使う\"\n"` and `a.md` = `"ツールを利用する。\n"`, when `md-lint --rule redundant-expression a.md`, then stdout is `a.md:1:5: warning: redundant expression '利用する' (use '使う') [redundant-expression]` and exit code is 0.
 - AC-6 (FR-5): Given `a.md` = `"りんごなど、みかんなどを買う。\n"`, when `md-lint --rule redundant-expression a.md`, then stdout is `a.md:1:1: warning: too many 'など' in sentence (2 > 1) [redundant-expression]` and exit code is 0.
 - AC-7 (FR-5): Given `a.md` = `"りんごなどを買う。みかんなどもある。\n"`, when `md-lint --rule redundant-expression a.md`, then stdout is empty and exit code is 0.
-- AC-8 (FR-6): Given `md-lint.toml` = `"[rules.redundant-expression]\nmax_nado = 2\n"` and the `a.md` of AC-6, when `md-lint --rule redundant-expression a.md`, then stdout is empty and exit code is 0.
+- AC-8 (FR-6): Given `.md-lint.toml` = `"[rules.redundant-expression]\nmax_nado = 2\n"` and the `a.md` of AC-6, when `md-lint --rule redundant-expression a.md`, then stdout is empty and exit code is 0.
 - AC-9 (FR-7): Given `a.md` = `"なるべく早く、Probably today.\n"`, when `md-lint --rule redundant-expression a.md`, then stdout is
   ```text
   a.md:1:1: warning: vague expression 'なるべく' [redundant-expression]
   a.md:1:8: warning: vague expression 'Probably' [redundant-expression]
   ```
   and exit code is 0.
-- AC-10 (FR-8): Given `md-lint.toml` = `"[rules.redundant-expression]\nvague_words = [\"適度\"]\n"` and `a.md` = `"適度に休む。\n"`, when `md-lint --rule redundant-expression a.md`, then stdout is `a.md:1:1: warning: vague expression '適度' [redundant-expression]` and exit code is 0.
+- AC-10 (FR-8): Given `.md-lint.toml` = `"[rules.redundant-expression]\nvague_words = [\"適度\"]\n"` and `a.md` = `"適度に休む。\n"`, when `md-lint --rule redundant-expression a.md`, then stdout is `a.md:1:1: warning: vague expression '適度' [redundant-expression]` and exit code is 0.
 
 ## Out of Scope
 - Rewriting text automatically.

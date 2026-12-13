@@ -68,7 +68,7 @@ fn ac_4_reports_the_later_date_key() {
 #[test]
 fn ac_5_max_age_days_sets_the_limit() {
     let sandbox = Sandbox::new("freshness_ac_5");
-    sandbox.write("md-lint.toml", "[rules.freshness]\nmax_age_days = 30\n");
+    sandbox.write(".md-lint.toml", "[rules.freshness]\nmax_age_days = 30\n");
     assert_eq!(
         lint_on(&sandbox, "---\nupdated: 2026-11-01\n---\n", "2026-12-12"),
         out(
