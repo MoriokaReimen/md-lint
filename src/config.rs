@@ -235,6 +235,8 @@ pub struct Config {
     pub terms: Vec<Term>,
     /// The top-level `[[acronyms]]` entries in file order (spec config-dictionary FR-2).
     pub acronyms: Vec<Acronym>,
+    /// The top-level `exclude` entries in file order, as written (contract C-39).
+    pub exclude: Vec<String>,
 }
 
 impl Default for Config {
@@ -249,6 +251,7 @@ impl Default for Config {
             dir: PathBuf::new(),
             terms: Vec::new(),
             acronyms: Vec::new(),
+            exclude: Vec::new(),
         }
     }
 }
@@ -281,12 +284,23 @@ impl Config {
         Ok(config)
     }
 
-    /// Applies one top-level key: `rules`, `terms` or `acronyms` (contract C-26).
+    /// True when the file displayed as `path` (contract C-6) is excluded: `path` with every
+    /// leading `./` removed equals an entry of [`Config::exclude`] with every leading `./`
+    /// removed. Plain string comparison: no globs, no other normalization (contract C-39).
+    pub fn excludes(&self, path: &str) -> bool {
+        let path = trim_dot_slash(path);
+        self.exclude
+            .iter()
+            .any(|entry| trim_dot_slash(entry) == path)
+    }
+
+    /// Applies one top-level key: `rules`, `terms`, `acronyms` or `exclude` (contract C-26).
     fn apply_top(&mut self, key: &str, value: &Value) -> Result<(), String> {
         match key {
             "rules" => self.apply_rules(value)?,
             "terms" => self.terms = entries(value, "terms", parse_term)?,
             "acronyms" => self.acronyms = entries(value, "acronyms", parse_acronym)?,
+            "exclude" => self.exclude = parse_exclude(value)?,
             _ => return Err(format!("unknown key '{key}'")),
         }
         Ok(())
@@ -315,6 +329,25 @@ impl Config {
         }
         Ok(())
     }
+}
+
+/// `path` with every leading `./` removed, as `exclude` entries and displayed paths are
+/// compared (contract C-39). `"././a.md"` gives `"a.md"`; a lone `/` or `.` stays.
+pub fn trim_dot_slash(mut path: &str) -> &str {
+    while let Some(rest) = path.strip_prefix("./") {
+        path = rest;
+    }
+    path
+}
+
+/// Parses the top-level `exclude` value: an array of strings (contract C-39, C-40).
+fn parse_exclude(value: &Value) -> Result<Vec<String>, String> {
+    let not_strings = || wrong_type("exclude", "array of strings");
+    let items = value.as_array().ok_or_else(not_strings)?;
+    items
+        .iter()
+        .map(|item| item.as_str().map(str::to_string).ok_or_else(not_strings))
+        .collect()
 }
 
 /// The text of the preset dictionary compiled into the binary: `[[terms]]` tables only
@@ -560,6 +593,67 @@ mod tests {
         );
         assert!(Config::parse("[rules\n").is_err());
         assert!(Config::parse("rules = 1\n").is_err());
+    }
+
+    #[test]
+    fn c_39_parse_reads_exclude_in_file_order() {
+        let config = Config::parse("exclude = [\"./a.md\", \"docs/b.md\"]\n").unwrap();
+        assert_eq!(config.exclude, ["./a.md", "docs/b.md"]);
+        assert!(Config::parse("").unwrap().exclude.is_empty());
+        assert!(Config::parse("exclude = []\n").unwrap().exclude.is_empty());
+        let both = Config::parse("exclude = [\"a.md\"]\n[rules.word-lint]\nenabled = false\n");
+        assert_eq!(both.unwrap().exclude, ["a.md"]);
+        let crlf = Config::parse("exclude = [\"a.md\"]\r\n").unwrap();
+        assert_eq!(crlf.exclude, ["a.md"]);
+    }
+
+    fn excluding(entries: &[&str]) -> Config {
+        Config {
+            exclude: entries.iter().map(|entry| entry.to_string()).collect(),
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn c_39_excludes_ignores_leading_dot_slashes_on_both_sides() {
+        let config = excluding(&["./a.md", "docs/b.md", "././c.md"]);
+        assert!(config.excludes("a.md"));
+        assert!(config.excludes("./a.md"));
+        assert!(config.excludes("././a.md"));
+        assert!(config.excludes("docs/b.md"));
+        assert!(config.excludes("./docs/b.md"));
+        assert!(config.excludes("c.md"));
+        assert!(!config.excludes("b.md"));
+        assert!(!config.excludes("docs/a.md"));
+    }
+
+    #[test]
+    fn c_39_excludes_compares_plain_strings() {
+        let config = excluding(&["*.md", "docs", "x/../a.md", "d/"]);
+        assert!(config.excludes("*.md"));
+        assert!(!config.excludes("a.md"));
+        assert!(!config.excludes("docs/b.md"));
+        assert!(!config.excludes("./a.md"));
+        assert!(!config.excludes("d/e.md"));
+        assert!(!excluding(&[]).excludes("a.md"));
+        assert!(!excluding(&[""]).excludes("a.md"));
+        // Only a leading `./` is removed, not a `/` or a `.` alone.
+        assert!(!excluding(&["/a.md"]).excludes("a.md"));
+        assert!(!excluding(&[".a.md"]).excludes("a.md"));
+    }
+
+    #[test]
+    fn c_40_exclude_must_be_an_array_of_strings() {
+        let detail = "invalid value for 'exclude': expected array of strings".to_string();
+        for text in [
+            "exclude = \"a.md\"\n",
+            "exclude = [1]\n",
+            "exclude = [\"a.md\", 1]\n",
+            "exclude = [[\"a.md\"]]\n",
+            "[exclude]\n",
+        ] {
+            assert_eq!(Config::parse(text).err(), Some(detail.clone()), "{text:?}");
+        }
     }
 
     #[test]

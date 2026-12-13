@@ -3,7 +3,7 @@ type: Contract
 title: App-wide contract
 description: CLI conventions, output format, exit codes and configuration that every md-lint rule must follow.
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: "2026-12-12T12:17:32Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-13T18:00:00Z" }
 ---
 
 # App-wide contract
@@ -47,9 +47,11 @@ Rules shared by every feature: how md-lint is invoked, how findings are printed,
 ### Configuration
 - C-24: `--config <FILE>` names the configuration file. Without it, `md-lint.toml` in the current directory is used if it exists. Otherwise every rule uses its defaults.
 - C-25: A `--config` file that does not exist prints `md-lint: <file>: No such file or directory` to stderr and exits with code 2 without linting.
-- C-26: Each rule is configured in a table `[rules.<rule-id>]`. Every rule accepts `enabled` (boolean, default `true`) and `severity` (`"error"` or `"warning"`; when set, it replaces the severity of every finding of that rule). Rule-specific keys are defined in each feature spec. Besides `rules`, the only top-level keys are the dictionary tables `[[terms]]` and `[[acronyms]]` (spec [config-dictionary](config-dictionary/requirement.md)).
+- C-26: Each rule is configured in a table `[rules.<rule-id>]`. Every rule accepts `enabled` (boolean, default `true`) and `severity` (`"error"` or `"warning"`; when set, it replaces the severity of every finding of that rule). Rule-specific keys are defined in each feature spec. Besides `rules`, the only top-level keys are the dictionary tables `[[terms]]` and `[[acronyms]]` (spec [config-dictionary](config-dictionary/requirement.md)) and `exclude` (C-39).
 - C-27: A configuration that is not valid TOML, names an unknown rule, has an unknown key, or has a value of the wrong type prints `md-lint: <file>: invalid config: <detail>` to stderr and exits with code 2 without linting. For an unknown rule `<detail>` is `unknown rule '<rule-id>'`; for an unknown key it is `unknown key '<dotted.key>'`.
 - C-28: `--rule` (C-11) runs a rule even when the configuration sets `enabled = false` for it.
+- C-39: The configuration may have a top-level key `exclude`, an array of strings. A file (C-4, C-5) is not linted, and does not count as linted, when its displayed path (C-6) with every leading `./` removed equals an entry of `exclude` with every leading `./` removed. Entries are compared as plain strings: no glob patterns and no other path normalization.
+- C-40: An `exclude` value that is not an array of strings makes the configuration invalid (C-27) with `<detail>` = `invalid value for 'exclude': expected array of strings`.
 
 ### Execution
 - C-34: md-lint runs on a tokio multi-thread runtime (`#[tokio::main]`).

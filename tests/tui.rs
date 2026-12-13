@@ -1,12 +1,13 @@
 //! Integration tests for spec `tui`: the `--tui` checks that happen before the screen
 //! opens. Stdin and stdout are not terminals here, so the TUI itself never starts; its
-//! behaviour (AC-4 to AC-20, AC-22 to AC-40, AC-42 to AC-49) is unit-tested in
+//! behaviour (AC-4 to AC-20, AC-22 to AC-40, AC-42 to AC-56) is unit-tested in
 //! `src/tui/mod.rs` (FR-70 to FR-73 helpers in `src/tui/edit.rs`), AC-41 in
-//! `src/tui/help.rs`. AC-21 is a manual check.
+//! `src/tui/help.rs`. AC-21 is a manual check. AC-57 and AC-58 (contract C-39, C-40)
+//! drive the plain CLI run.
 
 mod common;
 
-use common::{Run, Sandbox};
+use common::{Run, Sandbox, out};
 
 fn err(stderr: &str) -> Run {
     Run {
@@ -88,5 +89,78 @@ fn ac_3_fr_6_invalid_acronym_is_reported_before_the_screen_opens() {
     assert_eq!(
         sandbox.run(&["--tui"]),
         err("md-lint: md-lint.toml: invalid config: invalid acronym 'Rag'\n")
+    );
+}
+
+const A_BAD: &str = "# A\n### B\n";
+
+/// `a.md` and `docs/b.md`, each `A_BAD`, with `md-lint.toml` = `config` (AC-57).
+fn excluding(name: &str, config: &str) -> Sandbox {
+    let sandbox = Sandbox::new(name);
+    sandbox
+        .write("a.md", A_BAD)
+        .write("docs/b.md", A_BAD)
+        .write("md-lint.toml", config);
+    sandbox
+}
+
+#[test]
+fn ac_57_fr_81_c_39_excluded_files_are_not_linted() {
+    let sandbox = excluding("tui_ac_57", "exclude = [\"./a.md\", \"docs/b.md\"]\n");
+    assert_eq!(sandbox.run(&["."]), out("", 0));
+    assert_eq!(sandbox.run(&["a.md", "docs"]), out("", 0));
+}
+
+/// The findings for an `A_BAD` file displayed as `path`: heading-content-alignment FR-1
+/// reports the empty section `B`, heading-hierarchy the skipped level.
+fn a_bad_findings(path: &str) -> String {
+    format!(
+        "{path}:2:1: warning: empty section 'B' [heading-content-alignment]\n\
+         {path}:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]\n"
+    )
+}
+
+#[test]
+fn ac_57_c_39_files_not_in_exclude_are_still_linted() {
+    let sandbox = excluding("tui_ac_57_rest", "exclude = [\"a.md\"]\n");
+    assert_eq!(sandbox.run(&["."]), out(&a_bad_findings("./docs/b.md"), 1));
+    assert_eq!(
+        sandbox.run(&["a.md", "docs"]),
+        out(&a_bad_findings("docs/b.md"), 1)
+    );
+}
+
+#[test]
+fn c_39_entries_are_plain_strings_not_globs() {
+    let sandbox = excluding("tui_c_39_glob", "exclude = [\"*.md\", \"docs\"]\n");
+    let both = format!("{}{}", a_bad_findings("a.md"), a_bad_findings("docs/b.md"));
+    assert_eq!(sandbox.run(&["a.md", "docs"]), out(&both, 1));
+}
+
+#[test]
+fn ac_58_c_40_exclude_must_be_an_array_of_strings() {
+    let sandbox = Sandbox::new("tui_ac_58");
+    sandbox
+        .write("a.md", A_BAD)
+        .write("md-lint.toml", "exclude = \"a.md\"\n");
+    assert_eq!(
+        sandbox.run(&["a.md"]),
+        err(
+            "md-lint: md-lint.toml: invalid config: invalid value for 'exclude': expected array of strings\n"
+        )
+    );
+}
+
+#[test]
+fn c_40_exclude_with_a_non_string_entry_is_invalid() {
+    let sandbox = Sandbox::new("tui_c_40_entry");
+    sandbox
+        .write("a.md", A_BAD)
+        .write("md-lint.toml", "exclude = [\"a.md\", 1]\n");
+    assert_eq!(
+        sandbox.run(&["a.md"]),
+        err(
+            "md-lint: md-lint.toml: invalid config: invalid value for 'exclude': expected array of strings\n"
+        )
     );
 }
