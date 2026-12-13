@@ -19,11 +19,13 @@ Every file under `specs/` except `specs/CLAUDE.md` follows the Open Knowledge Fo
   description: Requirements for md-lint features and the app-wide contract. Use it to find what a feature must do.
   ---
 
-  # Contract
+  # md-lint specs
+
+  ## Contract
 
   * [App-wide contract](contract.md) - <description from its frontmatter>
 
-  # Features
+  ## Features
 
   * [Heading levels](heading-levels/requirement.md) - <description from its frontmatter>
   ```
@@ -48,7 +50,7 @@ generated: { by: claude-code/claude-opus-5-5, at: "2026-12-12T10:00:00Z" }
 - `generated` records who wrote the current content (§5.2). When you write or meaningfully change a spec, set `by` to your own actor (`<producer>/<version>`, e.g. `claude-code/<model-id>`) and `at` to now. A format, whitespace or link fix does not change `generated.at`.
 - `verified` records a review. Only the user adds a `human:<id>` event. Never add one yourself, and never copy an old one forward after a meaningful change: a review older than `generated.at` no longer counts (§5.3).
 - Add `stale_after` only when the user gives a review date (§5.5). Never invent one.
-- Record outside material the spec is based on (an issue, a style guide, a standard) in `sources` with an `id`, and cite single claims with a footnote whose label is that `id` (§5.1): `...must be ATX style.[^commonmark]`. Do not add a citations list to the body.
+- Record outside material the spec is based on (an issue, a style guide, a standard) in `sources` with an `id`. Cite single claims with a footnote whose label is that `id` (§5.1): `...must be ATX style.[^commonmark]`. Do not add a citations list to the body.
 
 ## Frontmatter syntax (§4)
 - The file starts with a line that is exactly `---`; the block ends at the next exactly-`---` line. It must parse as a YAML 1.2 mapping.
@@ -64,6 +66,7 @@ generated: { by: claude-code/claude-opus-5-5, at: "2026-12-12T10:00:00Z" }
 - Paths are case-sensitive and percent-encoded if they contain spaces; kebab-case names avoid both.
 
 ## Fixtures
+Fixtures are the sample files that tests read from a spec directory.
 - Fixture `.md` files are not concepts: they have no frontmatter `type` (§3.2). Non-`.md` fixtures are assets.
 - If a fixture must contain frontmatter with a `type` key (e.g. to test frontmatter handling), ask the user first: OKF would treat it as a concept.
 

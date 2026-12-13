@@ -9,7 +9,10 @@ generated: { by: claude-code/claude-opus-5-5, at: "2026-12-12T12:01:16Z" }
 # Frontmatter
 
 ## Summary
-Rule `frontmatter`. RAG pipelines and document managers read metadata from frontmatter; a syntax error or a missing key silently drops it. This rule reads frontmatter as defined in contract C-29. Every finding has severity `error` and is placed at line 1, column 1.
+Rule `frontmatter`.
+RAG pipelines and document managers read metadata from frontmatter; a syntax error or a missing key silently drops it.
+This rule reads frontmatter as defined in contract C-29.
+Every finding has severity `error` and is placed at line 1, column 1.
 
 ## Functional Requirements
 - FR-1: YAML frontmatter that does not parse as YAML 1.2 is reported as `invalid YAML frontmatter`. A mapping with a duplicate key does not parse.
@@ -29,7 +32,7 @@ Rule `frontmatter`. RAG pipelines and document managers read metadata from front
 - AC-5 (FR-4): Given `a.md` = `"---\n- a\n- b\n---\n"`, when `md-lint --rule frontmatter a.md`, then stdout is `a.md:1:1: error: frontmatter is not a mapping [frontmatter]` and exit code is 1.
 - AC-6 (FR-1, FR-7): Given `a.md` = `"---\ntitle: a\n---\n# A\n"` and `b.md` = `"# B\n"`, when `md-lint --rule frontmatter a.md b.md`, then stdout is empty and exit code is 0.
 - AC-7 (FR-5, FR-6): Given `md-lint.toml` = `"[rules.frontmatter]\nrequired_keys = [\"title\", \"tags\", \"updated\"]\n"` and `a.md` = `"---\ntitle: a\n---\n"`, when `md-lint --rule frontmatter a.md`, then stdout is
-  ```
+  ```text
   a.md:1:1: error: missing frontmatter key 'tags' [frontmatter]
   a.md:1:1: error: missing frontmatter key 'updated' [frontmatter]
   ```

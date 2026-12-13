@@ -51,6 +51,7 @@ Delegate steps 3–5 to the subagents in `.claude/agents/`, passing each the fea
    If the merge conflicts, stop and ask. Never use `git branch -D`, `git worktree remove --force`, or force-push to get past an error.
 
 ## Scope
+These limits apply to every feature, whichever agent does the work.
 - Change only files needed for `<feature-name>` and its tests. If a shared module must change, say so in your report.
 - Do not implement behavior that `requirement.md` or `contract.md` does not ask for.
 

@@ -1,7 +1,7 @@
 ---
 type: Requirement
 title: Markup noise
-description: Report blank-line runs, repeated decoration symbols, HTML tags, empty links and images, and large HTML comments that waste tokens.
+description: 'Report markup that wastes tokens: blank-line runs, repeated symbols, HTML tags, large HTML comments and empty links or images.'
 status: draft
 generated: { by: claude-code/claude-opus-5-5, at: "2026-12-12T12:01:16Z" }
 ---
@@ -9,10 +9,13 @@ generated: { by: claude-code/claude-opus-5-5, at: "2026-12-12T12:01:16Z" }
 # Markup noise
 
 ## Summary
-Rule `markup-noise`. Markup that carries no meaning still costs tokens and can confuse a model. This rule reports common kinds of such noise. Every finding has severity `warning`.
+Rule `markup-noise`.
+Markup that carries no meaning still costs tokens and can confuse a model.
+This rule reports common kinds of such noise.
+Every finding has severity `warning`.
 
 ## Functional Requirements
-- FR-1: A run of more than `max_blank_lines` consecutive blank lines outside fenced code blocks is reported as `too many consecutive blank lines (<n>)`, where `<n>` is the run length, at the first blank line of the run, column 1.
+- FR-1: A run of more than `max_blank_lines` consecutive blank lines outside fenced code blocks is reported as `too many consecutive blank lines (<n>)`, where `<n>` is the run length. It is reported at the first blank line of the run, column 1.
 - FR-2: Option `max_blank_lines` (integer, default `2`) sets the FR-1 limit.
 - FR-3: In prose, a run of at least `min_symbol_run` identical characters from the set `! ? * ~ = - _ # + ★ ☆ ■ □ ◆ ◇ ● ○ ◎ ※ ！ ？ ♪` is reported as `repeated symbol '<c>' (<n> times)` at the first character of the run.
 - FR-4: Option `min_symbol_run` (integer, default `4`) sets the FR-3 limit.
@@ -32,13 +35,13 @@ Rule `markup-noise`. Markup that carries no meaning still costs tokens and can c
 - AC-6 (FR-3): Given `a.md` = `"Wow!!!\n\n----\n"`, when `md-lint --rule markup-noise a.md`, then stdout is empty and exit code is 0.
 - AC-7 (FR-4): Given `md-lint.toml` = `"[rules.markup-noise]\nmin_symbol_run = 3\n"` and `a.md` = `"Wow!!!\n"`, when `md-lint --rule markup-noise a.md`, then stdout is `a.md:1:4: warning: repeated symbol '!' (3 times) [markup-noise]` and exit code is 0.
 - AC-8 (FR-5): Given `a.md` = `"a <BR> b\n\n<div>\nx\n</div>\n"`, when `md-lint --rule markup-noise a.md`, then stdout is
-  ```
+  ```text
   a.md:1:3: warning: HTML tag '<br>' [markup-noise]
   a.md:3:1: warning: HTML tag '<div>' [markup-noise]
   ```
   and exit code is 0.
-- AC-9 (FR-6, FR-7, FR-8): Given `a.md` = `"[a]() [](b) ![c]()\n"`, when `md-lint --rule markup-noise a.md`, then stdout is
-  ```
+- AC-9 (FR-6, FR-7, FR-8): Given `a.md` = `"[a]() [](b) ![c]()\n"`. When `md-lint --rule markup-noise a.md`, then stdout is
+  ```text
   a.md:1:1: warning: link with empty destination [markup-noise]
   a.md:1:7: warning: link with empty text [markup-noise]
   a.md:1:13: warning: image with empty source [markup-noise]

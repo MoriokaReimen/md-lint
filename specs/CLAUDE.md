@@ -3,7 +3,7 @@
 Feature requirements for md-lint. Each feature's `requirement.md` is the source of truth for its implementation and tests (see the workflow in the root `CLAUDE.md`).
 
 ## Layout
-```
+```text
 specs/                    # OKF v0.3 bundle root (rules: `.claude/rules/okf.md`)
 ├── CLAUDE.md             # this file; not part of the bundle content, no frontmatter
 ├── index.md              # bundle metadata (`okf_version: "0.3"`) and a list of every spec

@@ -37,17 +37,15 @@ md-lint [OPTIONS] [PATH]...
 
 Each `PATH` is a file or a directory. A file named on the command line is linted whatever its extension. A directory is searched recursively for `.md` files. Names that start with `.` are skipped.
 
-| Option | Description |
-|---|---|
-| `--config <FILE>` | Configuration file. The default is `md-lint.toml` in the current directory, if it exists. |
-| `--rule <RULE-ID>` | Run only this rule. Repeat it to run more rules. |
-| `--todo` | Also write the findings to `todo.md` as a task list. |
-| `--todo-file <FILE>` | Write the task list to `FILE` instead of `todo.md`. Implies `--todo`. |
-| `--list-rules` | Print every rule ID and exit. Rules disabled in the configuration are marked `(disabled)`. |
-| `--tui` | Open the terminal user interface. |
-| `--init` | Write the default configuration to `md-lint.toml` (or the `--config` file) and exit. Never overwrites an existing file. |
-| `-h`, `--help` | Print help. |
-| `-V`, `--version` | Print the version. |
+- `--config <FILE>`: Configuration file. The default is `md-lint.toml` in the current directory, if it exists.
+- `--rule <RULE-ID>`: Run only this rule. Repeat it to run more rules.
+- `--todo`: Also write the findings to `todo.md` as a task list.
+- `--todo-file <FILE>`: Write the task list to `FILE` instead of `todo.md`. Implies `--todo`.
+- `--list-rules`: Print every rule ID and exit. Rules disabled in the configuration are marked `(disabled)`.
+- `--tui`: Open the terminal user interface.
+- `--init`: Write the default configuration to `md-lint.toml` (or the `--config` file) and exit. Never overwrites an existing file.
+- `-h`, `--help`: Print help.
+- `-V`, `--version`: Print the version.
 
 ### Examples
 
@@ -95,26 +93,24 @@ Lines and columns start at 1. Lines include frontmatter. Columns count character
 
 Every rule is enabled by default.
 
-| Rule ID | What it reports |
-|---|---|
-| `acronym-definition` | Acronyms not expanded at their first use, and acronyms written in different forms. |
-| `code-table-integrity` | Unclosed code fences, code blocks without a language, table rows with the wrong number of cells, and runs of empty cells. |
-| `context-clarity` | Positional references such as "the table below" and deferred-judgment instructions that are unclear when a chunk is read alone. |
-| `duplicate-section` | Sibling headings with the same text, and sections with nearly identical bodies, within or across files. |
-| `freshness` | `updated` or `last_reviewed` dates that are too old or in the future, and body dates or versions newer than the frontmatter says. |
-| `frontmatter` | YAML or TOML frontmatter with syntax errors or missing required keys. |
-| `heading-content-alignment` | Headings with no content, and long top-level sections with no subheadings. |
-| `heading-hierarchy` | Skipped heading levels, multiple level-1 headings and empty headings. |
-| `link-integrity` | Relative links and images to missing local files, and anchors that match no heading. |
-| `markup-noise` | Blank-line runs and repeated decoration symbols. HTML tags, empty links or images, and large HTML comments. |
-| `paragraph-nesting` | Wall-of-text paragraphs and lists nested too deeply. |
-| `redundant-expression` | Wordy phrases that have a shorter form, overused など, and vague hedging words. |
-| `secret-pattern` | Strings that look like API keys, tokens or private keys. Home paths, email addresses, phone numbers or private IP (Internet Protocol) addresses. |
-| `section-size` | Sections too long (estimated tokens) or too short (lines) to make a useful chunk. |
-| `sentence-complexity` | Too many commas or double negation. A distant subject and predicate, chained passives or chained の modifiers. |
-| `sentence-lint` | Sentences that are too long: characters for Japanese, words for English. |
-| `syntax-lint` | Constructs that CommonMark 0.31.2 reads differently from what the writer most likely meant. |
-| `word-lint` | Variant spellings of the terms in the configuration file (for example サーバ instead of サーバー). |
+- `acronym-definition`: Acronyms not expanded at their first use, and acronyms written in different forms.
+- `code-table-integrity`: Unclosed code fences, code blocks without a language, table rows with the wrong number of cells, and runs of empty cells.
+- `context-clarity`: Positional references such as "the table below" and deferred-judgment instructions that are unclear when a chunk is read alone.
+- `duplicate-section`: Sibling headings with the same text, and sections with nearly identical bodies, within or across files.
+- `freshness`: `updated` or `last_reviewed` dates that are too old or in the future, and body dates or versions newer than the frontmatter says.
+- `frontmatter`: YAML or TOML frontmatter with syntax errors or missing required keys.
+- `heading-content-alignment`: Headings with no content, and long top-level sections with no subheadings.
+- `heading-hierarchy`: Skipped heading levels, multiple level-1 headings and empty headings.
+- `link-integrity`: Relative links and images to missing local files, and anchors that match no heading.
+- `markup-noise`: Blank-line runs and repeated decoration symbols. HTML tags, empty links or images, and large HTML comments.
+- `paragraph-nesting`: Wall-of-text paragraphs and lists nested too deeply.
+- `redundant-expression`: Wordy phrases that have a shorter form, overused など, and vague hedging words.
+- `secret-pattern`: Strings that look like API keys, tokens or private keys. Home paths, email addresses, phone numbers or private IP (Internet Protocol) addresses.
+- `section-size`: Sections too long (estimated tokens) or too short (lines) to make a useful chunk.
+- `sentence-complexity`: Too many commas or double negation. A distant subject and predicate, chained passives or chained の modifiers.
+- `sentence-lint`: Sentences that are too long: characters for Japanese, words for English.
+- `syntax-lint`: Constructs that CommonMark 0.31.2 reads differently from what the writer most likely meant.
+- `word-lint`: Variant spellings of the terms in the configuration file (for example `サーバ` instead of `サーバー`).
 
 The full requirements of each rule, including its options and defaults, are in [`specs/<rule-id>/requirement.md`](specs/index.md).
 
@@ -167,7 +163,14 @@ expansion = "Retrieval-Augmented Generation"
 
 An invalid term or acronym makes the configuration invalid (exit code 2).
 
-md-lint ships a preset dictionary of common terms: katakana words with a final long vowel (`サーバー`), kana and kanji spellings used in technical writing (`できる`), US English spellings (`color`) and the official casing of technology names (`GitHub`). The terminal UI writes it into a new configuration file and can add it to an existing one with `p`.
+md-lint ships a preset dictionary of common terms:
+
+- katakana words with a final long vowel (`サーバー`)
+- kana and kanji spellings used in technical writing (`できる`)
+- US English spellings (`color`)
+- the official casing of technology names (`GitHub`)
+
+The terminal UI writes it into a new configuration file and can add it to an existing one with `p`.
 
 ## TODO output
 
@@ -186,11 +189,9 @@ With `--todo` or `--todo-file`, md-lint also writes the findings as a Markdown t
 
 `md-lint --tui [PATH]...` opens an interactive mode on the Lint tab. It needs a terminal of at least 80×24 and cannot be combined with `--rule`, `--todo` or `--todo-file`. If the configuration file does not exist yet, the TUI starts with the preset terms and creates the file when you save.
 
-| Tab | Keys |
-|---|---|
-| `[1] Lint` | `r` lints the given paths with the current settings, saved or not. `Up`/`Down` scroll the results. `t` writes the results to `todo.md`. |
-| `[2] Dictionary` | The terms box is on the left and the acronyms box on the right. `h`/`Left` and `l`/`Right` switch between them. In the focused box, `a` adds an entry, `e` edits the selected entry and `d` deletes it. Separate variants with `,` or `、`. `p` adds the preset terms that share no spelling with the existing terms. |
-| `[3] Config` | `Up`/`Down` select a rule, `Space` toggles it, `s` cycles its severity through `default`, `error` and `warning`. `Enter` moves to its options, where `Enter` edits an option, `x` resets it to the default and `Esc` goes back. |
+- `[1] Lint`: `r` lints the given paths with the current settings, saved or not. `Up`/`Down` scroll the results. `t` writes the results to `todo.md`.
+- `[2] Dictionary`: The terms box is on the left and the acronyms box on the right. `h`/`Left` and `l`/`Right` switch between them. In the focused box, `a` adds an entry, `e` edits the selected entry and `d` deletes it. Separate variants with `,` or `、`. `p` adds the preset terms that share no spelling with the existing terms.
+- `[3] Config`: `Up`/`Down` select a rule, `Space` toggles it, `s` cycles its severity through `default`, `error` and `warning`. `Enter` moves to its options, where `Enter` edits an option, `x` resets it to the default and `Esc` goes back.
 
 Global keys: `1`, `2`, `3`, `Tab` and `Shift+Tab` switch tabs. `Ctrl+S` saves. `Esc` closes an input. `q` or `Ctrl+C` quits; with unsaved changes, md-lint asks whether to save first. Saving keeps the comments and key order of the configuration file.
 

@@ -1,7 +1,7 @@
 ---
 type: Requirement
 title: Terminal user interface
-description: Interactive terminal mode for editing the configuration, including its dictionary of terms and acronyms, for choosing the files to lint and for running lint on the edited settings.
+description: Interactive terminal mode for editing the configuration and its dictionary, choosing the files to lint and running lint on the edited settings.
 status: draft
 generated: { by: claude-code/claude-opus-5-5, at: "2026-12-13T02:54:22Z" }
 ---
@@ -9,7 +9,13 @@ generated: { by: claude-code/claude-opus-5-5, at: "2026-12-13T02:54:22Z" }
 # Terminal user interface
 
 ## Summary
-`md-lint --tui [--config <FILE>] [PATH]...` opens a full-screen terminal UI built with `ratatui` and `crossterm`. It has three tabs: Lint (choose the files to lint, run lint with the settings being edited and look at the findings), Dictionary (edit the terms and acronyms of the configuration) and Config (edit the configuration). Files change only when the user saves. Lists and commands follow vim key bindings, panes are bordered and colored, and inputs and prompts open as popups. A Help box in the Config tab explains the selected rule or option, with an example. Every configuration file the TUI saves has comments that describe the file and each setting the TUI adds to it.
+`md-lint --tui [--config <FILE>] [PATH]...` opens a full-screen terminal UI built with `ratatui` and `crossterm`. It has three tabs:
+
+- Lint: choose the files to lint, run lint with the settings being edited and look at the findings.
+- Dictionary: edit the terms and acronyms of the configuration.
+- Config: edit the configuration.
+
+Files change only when the user saves. Lists and commands follow vim key bindings, panes are bordered and colored, and inputs and prompts open as popups. A Help box in the Config tab explains the selected rule or option, with an example. Every configuration file the TUI saves has comments that describe the file and each setting the TUI adds to it.
 
 Overrides contract C-8: in TUI mode PATH is optional and defaults to `.`.
 
@@ -40,13 +46,19 @@ Overrides contract C-5 (FR-83): in TUI mode directories whose name starts with `
 - FR-15: The left pane lists every rule in byte-wise order as `[x] <rule-id>  <severity>` when enabled or `[ ] <rule-id>  <severity>` when disabled, where `<severity>` is `default`, `error` or `warning`. `Up` and `Down` select a rule.
 - FR-16: `Space` toggles `enabled` of the selected rule.
 - FR-17: `s` cycles the `severity` of the selected rule through `default`, `error`, `warning`, where `default` means the key is not set.
-- FR-18: The right pane lists the options of the selected rule as defined in its spec, one per line, as `<name> = <value>` in TOML syntax, followed by `  (default)` when the value is not set in the configuration. A rule without options shows `No options.`
+- FR-18: The right pane lists the options of the selected rule as defined in its spec, one per line. Each line is `<name> = <value>` in TOML syntax, followed by `  (default)` when the value is not set in the configuration. A rule without options shows `No options.`
 - FR-19: `Enter` in the left pane moves the selection into the right pane; `Esc` there moves it back. In the right pane `Up` and `Down` select an option, and `x` resets the selected option to its default.
 - FR-20: `Enter` on an option opens a text input filled with the current value in TOML syntax. `Enter` in the input parses the text as a TOML value of the option's type and applies it.
-- FR-21: Text that is not a valid value of the option's type keeps the input open and shows `invalid value for <name>: expected <type>` in the status line, where `<type>` is `integer`, `float`, `boolean`, `string`, `array of strings` or `table of strings`.
+- FR-21: Text that is not a valid value of the option's type keeps the input open and shows `invalid value for <name>: expected <type>` in the status line. `<type>` is one of these names:
+  - `integer`
+  - `float`
+  - `boolean`
+  - `string`
+  - `array of strings`
+  - `table of strings`
 
 ### Dictionary tab
-- FR-22: The tab shows two bordered boxes side by side: on the left the terms box titled `Dictionary: <path>`, where `<path>` is the configuration file (FR-4), on the right the acronyms box (FR-54). Inside the terms box each term is listed as `<preferred> <- <variant>, <variant>, ...` in dictionary order; an empty dictionary shows `No terms.` `Up` and `Down` select a term.
+- FR-22: The tab shows two bordered boxes side by side. On the left is the terms box titled `Dictionary: <path>`, where `<path>` is the configuration file (FR-4). On the right is the acronyms box (FR-54). Inside the terms box each term is listed as `<preferred> <- <variant>, <variant>, ...` in dictionary order; an empty dictionary shows `No terms.` `Up` and `Down` select a term.
 - FR-23: With the terms box focused, `a` adds a term: it opens the input `Preferred: `, then the input `Variants (comma-separated): `. Variants are split at `,` and `、`, trimmed, and empty parts are dropped. The new term is appended.
 - FR-24: With the terms box focused, `e` edits the selected term with the same two inputs, filled with its current values.
 - FR-25: With the terms box focused, `d` opens the prompt `Delete term '<preferred>'? (y/n)`; `y` deletes the term, `n` or `Esc` keeps it.
@@ -55,7 +67,7 @@ Overrides contract C-5 (FR-83): in TUI mode directories whose name starts with `
 ### Lint tab
 - FR-27: The findings are in a bordered box titled `Targets: <paths>`, the targets of FR-1 separated by spaces.
 - FR-28: `r` runs lint on the targets with the configuration as currently edited, saved or not, following contract C-34 to C-38. While it runs the tab shows `Linting...` and keys keep working.
-- FR-29: After a run the tab lists one finding per line in contract C-13 format and C-17 order, followed by the summary line `<e> errors, <w> warnings in <f> files`, where `<f>` is the number of files linted. A run without findings shows `No findings.` above the summary. `Up` and `Down` scroll the list.
+- FR-29: After a run the tab lists one finding per line in contract C-13 format and C-17 order. The summary line `<e> errors, <w> warnings in <f> files` follows, where `<f>` is the number of files linted. A run without findings shows `No findings.` above the summary. `Up` and `Down` scroll the list.
 - FR-30: A runtime error of a run (contract C-22, C-23) is shown in the status line with the same text as on stderr.
 - FR-31: `t` writes the findings of the last run to `todo.md` in the current directory in the format of spec [todo-output](../todo-output/requirement.md) FR-3 and FR-4, and shows `wrote todo.md` in the status line. Before the first run it shows `no lint results yet`.
 
@@ -73,7 +85,11 @@ These keys work when no text input, prompt or popup is open, in addition to the 
 - FR-39: In the Config tab, `l` acts as `Enter` in the left pane and `h` acts as `Esc` in the right pane.
 - FR-40: `i` on an option acts as `Enter` (FR-20).
 - FR-41: `:` opens the command input `:` on the key-hint line. `Enter` runs the typed command and closes the input; `Esc` closes it without running anything.
-- FR-42: The commands are `w` (save, FR-32), `q` (quit), `q!` (quit without saving), and `wq` or `x` (save, then quit; stay when the save fails).
+- FR-42: The commands are:
+  - `w`: save (FR-32).
+  - `q`: quit.
+  - `q!`: quit without saving.
+  - `wq` or `x`: save, then quit; stay when the save fails.
 - FR-43: `q` with unsaved changes does not quit and shows `unsaved changes (add ! to override)` in the status line.
 - FR-44: Any other command shows `not a command: <text>` in the status line, where `<text>` is the typed text without `:`.
 
@@ -91,7 +107,7 @@ These keys work when no text input, prompt or popup is open, in addition to the 
 - FR-49: A text input (FR-20, FR-23, FR-24) opens as a bordered popup titled `Input` in the middle of the screen, showing `<label><text>_`.
 - FR-50: A prompt (FR-14, FR-25) opens as a bordered popup titled `Confirm` in the middle of the screen, showing the prompt text.
 - FR-51: `?` opens a bordered popup titled `Keys` in the middle of the screen with these lines:
-  ```
+  ```text
   1/2/3 Tab S-Tab  switch tab
   j/k Down/Up      move
   g/G Home/End     first/last
@@ -110,8 +126,8 @@ These keys work when no text input, prompt or popup is open, in addition to the 
   Ctrl+S/Ctrl+C    save/quit
   ?                this help
   ```
-- FR-52: While the `Keys` popup is open, `?`, `q` and `Esc` close it, `Ctrl+S` and `Ctrl+C` work as in FR-12, and every other key is ignored.
-- FR-53: After a run with findings, the Lint tab shows a bordered box titled `Findings per rule` below the findings box: a horizontal bar chart with one bar per rule that has findings, labeled with the rule id and its count, ordered by count descending and then by rule id byte-wise, at most 5 bars. A run without findings shows no chart.
+- FR-52: While the `Keys` popup is open, `?`, `q` and `Esc` close it. `Ctrl+S` and `Ctrl+C` work as in FR-12, and every other key is ignored.
+- FR-53: After a run with findings, the Lint tab shows a bordered box titled `Findings per rule` below the findings box. It holds a horizontal bar chart with one bar per rule that has findings, at most 5 bars. Each bar is labeled with the rule id and its count. The bars are ordered by count descending and then by rule id byte-wise. A run without findings shows no chart.
 
 ### Acronyms
 - FR-54: The acronyms box is titled `Acronyms`. Inside it each `[[acronyms]]` entry (config-dictionary FR-2) is listed as `<name>  <expansion>` in dictionary order; an empty list shows `No acronyms.`
@@ -120,76 +136,87 @@ These keys work when no text input, prompt or popup is open, in addition to the 
 - FR-57: With the acronyms box focused, `e` edits the selected acronym with the same two inputs, filled with its current values.
 - FR-58: With the acronyms box focused, `d` opens the prompt `Delete acronym '<name>'? (y/n)`; `y` deletes the acronym, `n` or `Esc` keeps it.
 - FR-59: The `Acronym: ` input is refused with `invalid acronym '<name>'` or `duplicate acronym '<name>'` (config-dictionary FR-5), and the `Expansion: ` input with `empty expansion for '<name>'`, in the status line. A refused input stays open.
-- FR-60: Saving writes terms as `[[terms]]` tables and acronyms as `[[acronyms]]` tables in the configuration file. A table the TUI adds goes after every existing table of its kind; in a file the TUI creates, every `[rules.<rule-id>]` table comes before the first `[[terms]]` table, and every `[[terms]]` table before the first `[[acronyms]]` table.
+- FR-60: Saving writes terms as `[[terms]]` tables and acronyms as `[[acronyms]]` tables in the configuration file. A table the TUI adds goes after every existing table of its kind. In a file the TUI creates, every `[rules.<rule-id>]` table comes before the first `[[terms]]` table. In such a file every `[[terms]]` table also comes before the first `[[acronyms]]` table.
 
 ### Help box
 - FR-61: In the Config tab the right column holds a bordered box titled `Help` on top and the `Options: <rule-id>` box below it. The Help box is 9 rows tall: 7 text lines plus its two borders. The Options box takes the rest of the height. The Help box text wraps at word boundaries to the box width.
-- FR-62: When the left pane has the selection, the Help box shows the description of the selected rule from the table in FR-64.
-- FR-63: When the right pane has the selection, the Help box shows three parts for the selected option, from the table in FR-64, each starting on a new line:
+- FR-62: When the left pane has the selection, the Help box shows the description of the selected rule from the texts of FR-64.
+- FR-63: When the right pane has the selection, the Help box shows three parts for the selected option, from the texts of FR-64, each starting on a new line:
   - the option's description;
   - `Type: <type>  Default: <default>`, where `<type>` is a name from FR-21 and `<default>` is the default value in TOML syntax as in FR-18;
   - `Example: <name> = <example>`.
-- FR-64: The texts are:
-
-  | Rule | Description |
-  |---|---|
-  | `acronym-definition` | Acronyms such as RAG must be spelled out at first use. Known acronyms come from a built-in list and the [[acronyms]] of the configuration. |
-  | `code-table-integrity` | Code blocks and tables: unclosed fences, fences without a language, empty table cells. |
-  | `context-clarity` | Phrases that need context the reader may not have, such as "see above". |
-  | `duplicate-section` | Sections that are almost the same as an earlier section, in any input file. |
-  | `freshness` | Documents whose frontmatter date (updated, last_reviewed or version) is too old. |
-  | `frontmatter` | YAML or TOML frontmatter with syntax errors or missing keys. |
-  | `heading-content-alignment` | Level-1 or level-2 sections with many paragraphs but no subheadings. |
-  | `heading-hierarchy` | Skipped heading levels, such as # followed by ###. |
-  | `link-integrity` | Links to files or anchors that do not exist. |
-  | `markup-noise` | Visual noise: runs of blank lines, repeated symbols and large HTML comments. |
-  | `paragraph-nesting` | Paragraphs that are too long and lists nested too deeply. |
-  | `redundant-expression` | Wordy phrases, too many など and vague words. |
-  | `secret-pattern` | Hard-coded secrets: API keys, tokens and passwords. |
-  | `section-size` | Sections that are too long or too short. |
-  | `sentence-complexity` | Hard-to-read sentences: many commas, a distant subject, passives, chains of の. |
-  | `sentence-lint` | Sentences that are too long. |
-  | `syntax-lint` | Markdown syntax mistakes. |
-  | `word-lint` | Inconsistent wording, using the [[terms]] of the configuration. |
-
-  | Rule | Option | Description | Example |
-  |---|---|---|---|
-  | `code-table-integrity` | `max_empty_run` | Most consecutive empty cells allowed in one table row. | `2` |
-  | `context-clarity` | `extra_references` | Extra context-dependent references to report, added to the built-in list. | `["前述の通り", "as mentioned"]` |
-  | `context-clarity` | `extra_instructions` | Extra vague instructions to report, added to the built-in list. | `["いい感じに", "handle appropriately"]` |
-  | `duplicate-section` | `min_chars` | Sections shorter than this many characters are not compared. | `200` |
-  | `duplicate-section` | `similarity` | Report a section at least this similar to an earlier one, from 0.0 to 1.0. | `0.8` |
-  | `freshness` | `max_age_days` | Report a document last updated more than this many days ago. | `180` |
-  | `frontmatter` | `required_keys` | Top-level keys every frontmatter must have. | `["title", "updated"]` |
-  | `heading-content-alignment` | `max_paragraphs` | Most paragraphs allowed in a section without subheadings. | `8` |
-  | `markup-noise` | `max_blank_lines` | Most consecutive blank lines allowed outside code blocks. | `1` |
-  | `markup-noise` | `min_symbol_run` | Report a run of this many identical symbols or more. | `3` |
-  | `markup-noise` | `max_comment_lines` | Most lines an HTML comment may span. | `10` |
-  | `paragraph-nesting` | `max_paragraph_chars` | Most characters allowed in one paragraph. | `600` |
-  | `paragraph-nesting` | `max_list_depth` | Deepest list nesting allowed. | `2` |
-  | `redundant-expression` | `phrases` | Extra phrases to report, as phrase = replacement; an empty replacement means remove it. An entry with a built-in phrase replaces it. | `{ "することができる" = "できる" }` |
-  | `redundant-expression` | `max_nado` | Most など allowed in one sentence. | `2` |
-  | `redundant-expression` | `vague_words` | Extra vague words to report, added to the built-in list. | `["適宜", "some"]` |
-  | `secret-pattern` | `allow` | A match that contains any of these strings is not reported. | `["EXAMPLE", "dummy"]` |
-  | `section-size` | `max_tokens` | Most estimated tokens allowed in a section body. | `2000` |
-  | `section-size` | `min_lines` | Fewest non-blank lines a non-empty section body should have. | `1` |
-  | `sentence-complexity` | `max_commas` | Most commas (、 ， ,) allowed in one sentence. | `4` |
-  | `sentence-complexity` | `max_subject_distance` | Most characters allowed between the subject (は/が) and the end of the sentence. | `40` |
-  | `sentence-complexity` | `max_passives` | Most passive forms allowed in one sentence. | `1` |
-  | `sentence-complexity` | `min_no_chain` | Report a chain of this many の or more. | `3` |
-  | `sentence-lint` | `max_chars` | Most characters allowed in a Japanese sentence. | `80` |
-  | `sentence-lint` | `max_words` | Most words allowed in an English sentence. | `25` |
+- FR-64: The texts are listed in the two subsections below: one description per rule, and one description and one example per option.
 - FR-65: Every rule has a description and every option has a description and an example in FR-64. Each example is a valid value of the option's type and differs from its default. Every Help box text of FR-62 and FR-63 fits in the 7 text lines of FR-61 at an 80-column screen.
+
+#### Rule descriptions (FR-64)
+- `acronym-definition`: Acronyms such as RAG must be spelled out at first use. Known acronyms come from a built-in list and the [[acronyms]] of the configuration.
+- `code-table-integrity`: Code blocks and tables: unclosed fences, fences without a language, empty table cells.
+- `context-clarity`: Phrases that need context the reader may not have, such as `see above`.
+- `duplicate-section`: Sections that are almost the same as an earlier section, in any input file.
+- `freshness`: Documents whose frontmatter date (updated, last_reviewed or version) is too old.
+- `frontmatter`: YAML or TOML frontmatter with syntax errors or missing keys.
+- `heading-content-alignment`: Level-1 or level-2 sections with many paragraphs but no subheadings.
+- `heading-hierarchy`: Skipped heading levels, such as # followed by ###.
+- `link-integrity`: Links to files or anchors that do not exist.
+- `markup-noise`: Visual noise: runs of blank lines, repeated symbols and large HTML comments.
+- `paragraph-nesting`: Paragraphs that are too long and lists nested too deeply.
+- `redundant-expression`: Wordy phrases, too many など and vague words.
+- `secret-pattern`: Hard-coded secrets: API keys, tokens and passwords.
+- `section-size`: Sections that are too long or too short.
+- `sentence-complexity`: Hard-to-read sentences: many commas, a distant subject, passives, chains of の.
+- `sentence-lint`: Sentences that are too long.
+- `syntax-lint`: Markdown syntax mistakes.
+- `word-lint`: Inconsistent wording, using the [[terms]] of the configuration.
+
+#### Option descriptions and examples (FR-64)
+- `code-table-integrity`
+  - `max_empty_run`: Most consecutive empty cells allowed in one table row. Example: `2`.
+- `context-clarity`
+  - `extra_references`: Extra context-dependent references to report, added to the built-in list. Example: `["前述の通り", "as mentioned"]`.
+  - `extra_instructions`: Extra vague instructions to report, added to the built-in list. Example: `["いい感じに", "handle appropriately"]`.
+- `duplicate-section`
+  - `min_chars`: Sections shorter than this many characters are not compared. Example: `200`.
+  - `similarity`: Report a section at least this similar to an earlier one, from 0.0 to 1.0. Example: `0.8`.
+- `freshness`
+  - `max_age_days`: Report a document last updated more than this many days ago. Example: `180`.
+- `frontmatter`
+  - `required_keys`: Top-level keys every frontmatter must have. Example: `["title", "updated"]`.
+- `heading-content-alignment`
+  - `max_paragraphs`: Most paragraphs allowed in a section without subheadings. Example: `8`.
+- `markup-noise`
+  - `max_blank_lines`: Most consecutive blank lines allowed outside code blocks. Example: `1`.
+  - `min_symbol_run`: Report a run of this many identical symbols or more. Example: `3`.
+  - `max_comment_lines`: Most lines an HTML comment may span. Example: `10`.
+- `paragraph-nesting`
+  - `max_paragraph_chars`: Most characters allowed in one paragraph. Example: `600`.
+  - `max_list_depth`: Deepest list nesting allowed. Example: `2`.
+- `redundant-expression`
+  - `phrases`: Extra phrases to report, as phrase = replacement; an empty replacement means remove it. An entry with a built-in phrase replaces it. Example: `{ "することができる" = "できる" }`.
+  - `max_nado`: Most など allowed in one sentence. Example: `2`.
+  - `vague_words`: Extra vague words to report, added to the built-in list. Example: `["適宜", "some"]`.
+- `secret-pattern`
+  - `allow`: A match that contains any of these strings is not reported. Example: `["EXAMPLE", "dummy"]`.
+- `section-size`
+  - `max_tokens`: Most estimated tokens allowed in a section body. Example: `2000`.
+  - `min_lines`: Fewest non-blank lines a non-empty section body should have. Example: `1`.
+- `sentence-complexity`
+  - `max_commas`: Most commas (、 ， ,) allowed in one sentence. Example: `4`.
+  - `max_subject_distance`: Most characters allowed between the subject (は/が) and the end of the sentence. Example: `40`.
+  - `max_passives`: Most passive forms allowed in one sentence. Example: `1`.
+  - `min_no_chain`: Report a chain of this many の or more. Example: `3`.
+- `sentence-lint`
+  - `max_chars`: Most characters allowed in a Japanese sentence. Example: `80`.
+  - `max_words`: Most words allowed in an English sentence. Example: `25`.
 
 ### Preset terms
 - FR-66: When the configuration file does not exist (FR-4), the dictionary starts with every preset term (config-dictionary FR-7) in preset order, and the tab bar title has no unsaved mark. Saving writes them with the other changes.
 - FR-67: In the Dictionary tab, `p` opens the prompt `Add preset terms? (y/n)` as a `Confirm` popup (FR-50); `n` or `Esc` closes it without changing anything.
-- FR-68: `y` in that prompt appends, in preset order, every preset term whose preferred term and variants are all absent from the dictionary, and shows `added <n> preset terms` in the status line, where `<n>` is the number appended. When `<n>` is above 0 the dictionary counts as changed (FR-9).
+- FR-68: `y` in that prompt appends every preset term whose preferred term and variants are all absent from the dictionary, in preset order. It then shows `added <n> preset terms` in the status line, where `<n>` is the number appended. When `<n>` is above 0 the dictionary counts as changed (FR-9).
 - FR-69: A preset term with any string already in the dictionary, as a preferred term or a variant, is skipped by FR-68.
 
 ### Comments in saved files
 - FR-70: A saved configuration file starts with these four header lines, followed by an empty line:
-  ```
+  ```text
   # md-lint configuration file, written by md-lint --tui.
   # Each [rules.<rule-id>] table configures one rule. A key that is not set uses its default.
   # [[terms]]: word-lint reports each variant and suggests the preferred term.
@@ -197,12 +224,25 @@ These keys work when no text input, prompt or popup is open, in addition to the 
   ```
 - FR-71: The header of FR-70 is added only when the saved text does not already start with its first line. Before it is added, empty lines at the start of the text are dropped.
 - FR-72: When saving adds a `[rules.<rule-id>]` table, the table header is preceded by an empty line and the comment line `# <description>`, where `<description>` is the rule's description from FR-64.
-- FR-73: When saving adds a key under a `[rules.<rule-id>]` table header, the key is preceded by the comment line `# <description>`. `<description>` is the option's description from FR-64; for `enabled` it is `Whether the rule runs (true or false).` and for `severity` it is `Severity of every finding of this rule ("error" or "warning").` A key whose value is replaced keeps its own comments (FR-34). A key added to an inline table or as a dotted key gets no comment.
+- FR-73: When saving adds a key under a `[rules.<rule-id>]` table header, the key is preceded by the comment line `# <description>`.
+  - `<description>` is the option's description from FR-64.
+  - For `enabled` it is `Whether the rule runs (true or false).`
+  - For `severity` it is `Severity of every finding of this rule ("error" or "warning").`
+  - A key whose value is replaced keeps its own comments (FR-34).
+  - A key added to an inline table or as a dotted key gets no comment.
 
 ### File selection
-- FR-74: In the Lint tab, `f` opens a bordered popup titled `Files` in the middle of the screen. It lists every file of the targets (FR-1) in contract C-7 order, one per line, as `[x] <path>` when the file will be linted or `[ ] <path>` when it is excluded (contract C-39) by the configuration as currently edited, where `<path>` is the displayed path (contract C-6). A target that does not exist or a directory that cannot be read adds no line. With no files the popup shows `No files.`
+- FR-74: In the Lint tab, `f` opens a bordered popup titled `Files` in the middle of the screen. It lists every file of the targets (FR-1) in contract C-7 order, one per line.
+  - A file that will be linted is shown as `[x] <path>`.
+  - A file excluded (contract C-39) by the configuration as currently edited is shown as `[ ] <path>`.
+  - `<path>` is the displayed path (contract C-6).
+  - A target that does not exist or a directory that cannot be read adds no line.
+  - With no files the popup shows `No files.`
 - FR-75: The file list is read from disk each time the popup opens.
-- FR-76: In the `Files` popup, `Up`, `Down`, `j`, `k`, `g`, `G`, `Home`, `End`, `Ctrl+D` and `Ctrl+U` move the selection as in FR-36 to FR-38. The selected row is drawn reversed and the list scrolls to keep it visible.
+- FR-76: In the `Files` popup, the selected row is drawn reversed and the list scrolls to keep it visible. These keys move the selection as in FR-36 to FR-38:
+  - `Up`, `Down`, `j` and `k`;
+  - `g`, `G`, `Home` and `End`;
+  - `Ctrl+D` and `Ctrl+U`.
 - FR-77: In the `Files` popup, `Space` toggles the selected file: checking it removes its entry from `exclude`; unchecking it appends its displayed path, with every leading `./` removed, to `exclude`. The configuration counts as changed (FR-9).
 - FR-78: In the `Files` popup, `a` unchecks every file when every file is checked, and otherwise checks every file, as `Space` does for each file in list order.
 - FR-79: `Esc`, `f` and `q` close the `Files` popup. `Ctrl+S` and `Ctrl+C` work as in FR-12. Every other key is ignored.
@@ -211,74 +251,242 @@ These keys work when no text input, prompt or popup is open, in addition to the 
 - FR-82: Saving writes `exclude` as a top-level array of strings. When saving adds the key, it goes before the first table and is preceded by the comment line `# Files that md-lint does not lint (paths as shown in the TUI).` When `exclude` becomes empty, the key is removed.
 - FR-83: In TUI mode, the search of a directory target (contract C-5) also enters directories whose name starts with `.`, both for the `Files` popup (FR-74) and for `r` (FR-28). Directories named exactly `.git` are still skipped. Files whose name starts with `.` are still skipped. Outside TUI mode contract C-5 applies unchanged.
 
-In the acceptance criteria, `<config header>` stands for the text of FR-70 including the empty line (`# md-lint configuration file, written by md-lint --tui.\n# Each [rules.<rule-id>] table configures one rule. A key that is not set uses its default.\n# [[terms]]: word-lint reports each variant and suggests the preferred term.\n# [[acronyms]]: acronym-definition treats each name as defined, with its expansion.\n\n`).
+In the acceptance criteria, `<config header>` stands for the text of FR-70 including the empty line. Written as a string, it is:
+
+`# md-lint configuration file, written by md-lint --tui.\n# Each [rules.<rule-id>] table configures one rule. A key that is not set uses its default.\n# [[terms]]: word-lint reports each variant and suggests the preferred term.\n# [[acronyms]]: acronym-definition treats each name as defined, with its expansion.\n\n`
 
 ## Acceptance Criteria
 The TUI is tested with its state driven by key events and rendered to a `ratatui` `TestBackend` of 80×24 cells in a temporary directory. "Screen shows X" means some screen line contains X.
+
+### Start and layout
 - AC-1 (FR-2): When `md-lint --tui` runs with stdin and stdout not connected to a terminal, then stdout is empty, stderr is `md-lint: --tui needs a terminal` and exit code is 2.
 - AC-2 (FR-3): When `md-lint --tui --todo a.md`, then stderr is `md-lint: --tui cannot be combined with --todo` and exit code is 2.
 - AC-3 (FR-6): Given `md-lint.toml` = `"[rules.nope]\n"`, when `md-lint --tui` runs, then stderr is `md-lint: md-lint.toml: invalid config: unknown rule 'nope'` and exit code is 2.
-- AC-4 (FR-1, FR-9, FR-27, FR-84): Given no arguments, when the TUI starts, then the first screen line contains `[1] Lint  [2] Dictionary  [3] Config` and the screen shows `Targets: .`.
+- AC-4 (FR-1, FR-9, FR-27, FR-84):
+  - Given no arguments, when the TUI starts, then the first screen line contains `[1] Lint  [2] Dictionary  [3] Config`.
+  - The screen also shows `Targets: .`
 - AC-5 (FR-10): Given a `TestBackend` of 79×24, when the TUI renders, then the screen shows `Terminal too small: need at least 80x24`.
-- AC-6 (FR-15, FR-16, FR-17): Given no `md-lint.toml`, when the TUI starts and `3` is pressed, then the screen shows `[x] acronym-definition  default`; after `Space`, the screen shows `[ ] acronym-definition  default`; after `s`, `[ ] acronym-definition  error`.
-- AC-7 (FR-16, FR-32, FR-70, FR-72, FR-73): Given an empty `md-lint.toml`, when the keys `3`, `Space`, `Ctrl+S` are sent, then `md-lint.toml` is `"<config header># Acronyms such as RAG must be spelled out at first use. Known acronyms come from a built-in list and the [[acronyms]] of the configuration.\n[rules.acronym-definition]\n# Whether the rule runs (true or false).\nenabled = false\n"` and the status line shows `saved md-lint.toml`.
-- AC-8 (FR-18, FR-19, FR-20, FR-32, FR-72, FR-73): Given an empty `md-lint.toml`, when `3` is pressed, `Down` is pressed until `section-size` is selected, then `Enter`, and the screen shows `max_tokens = 1000  (default)`; after `Enter`, replacing the input text with `2000`, `Enter` and `Ctrl+S`, then the screen shows `max_tokens = 2000` and `md-lint.toml` is `"<config header># Sections that are too long or too short.\n[rules.section-size]\n# Most estimated tokens allowed in a section body.\nmax_tokens = 2000\n"`.
-- AC-9 (FR-21): In the state of AC-8 with the input open, when the text is replaced with `abc` and `Enter` is pressed, then the status line shows `invalid value for max_tokens: expected integer` and the input is still open.
-- AC-10 (FR-19, FR-34, FR-71): Given `md-lint.toml` = `"[rules.section-size]\nmax_tokens = 2000\n[rules.markup-noise]\nmax_blank_lines = 1 # keep\n"`, when `3` is pressed, `section-size` is selected, `Enter`, `x`, `Ctrl+S`, then `md-lint.toml` is `"<config header>[rules.markup-noise]\nmax_blank_lines = 1 # keep\n"`.
+
+### Config tab
+- AC-6 (FR-15, FR-16, FR-17):
+  - Given no `md-lint.toml`, when the TUI starts and `3` is pressed, then the screen shows `[x] acronym-definition  default`.
+  - After `Space`, the screen shows `[ ] acronym-definition  default`.
+  - After `s`, the screen shows `[ ] acronym-definition  error`.
+- AC-7 (FR-16, FR-32, FR-70, FR-72 and FR-73):
+  - Given an empty `md-lint.toml`, when the keys `3`, `Space`, `Ctrl+S` are sent:
+  - then `md-lint.toml` is `"<config header># Acronyms such as RAG must be spelled out at first use. Known acronyms come from a built-in list and the [[acronyms]] of the configuration.\n[rules.acronym-definition]\n# Whether the rule runs (true or false).\nenabled = false\n"`;
+  - and the status line shows `saved md-lint.toml`.
+- AC-8 (FR-18 to FR-20, FR-32, FR-72 and FR-73):
+  - Given an empty `md-lint.toml`.
+  - When `3` is pressed, then `Down` until `section-size` is selected, then `Enter`, the screen shows `max_tokens = 1000  (default)`.
+  - After `Enter`, replacing the input text with `2000`, `Enter` and `Ctrl+S`, the screen shows `max_tokens = 2000`.
+  - Then `md-lint.toml` is `"<config header># Sections that are too long or too short.\n[rules.section-size]\n# Most estimated tokens allowed in a section body.\nmax_tokens = 2000\n"`.
+- AC-9 (FR-21): Start in the state of AC-8 with the input open. When the text is replaced with `abc` and `Enter` is pressed, then the status line shows `invalid value for max_tokens: expected integer` and the input is still open.
+- AC-10 (FR-19, FR-34, FR-71):
+  - Given `md-lint.toml` = `"[rules.section-size]\nmax_tokens = 2000\n[rules.markup-noise]\nmax_blank_lines = 1 # keep\n"`.
+  - When `3` is pressed and `section-size` is selected, then `Enter`, `x` and `Ctrl+S` are sent.
+  - Then `md-lint.toml` is `"<config header>[rules.markup-noise]\nmax_blank_lines = 1 # keep\n"`.
 - AC-11 (FR-18): Given no `md-lint.toml`, when `3` is pressed and `heading-hierarchy` is selected, then the right pane shows `No options.`
-- AC-12 (FR-22, FR-23, FR-32, FR-70): Given an empty `md-lint.toml`, when `2` is pressed, then the screen shows `Dictionary: md-lint.toml` and `No terms.`; after `a`, typing `サーバー`, `Enter`, typing `サーバ, server`, `Enter`, the screen shows `サーバー <- サーバ, server`; after `Ctrl+S`, `md-lint.toml` is `"<config header>[[terms]]\npreferred = \"サーバー\"\nvariants = [\"サーバ\", \"server\"]\n"` and the status line shows `saved md-lint.toml`.
-- AC-13 (FR-26): In the Dictionary tab after AC-12, when `a`, typing `サーバ`, `Enter` are sent, then the status line shows `duplicate term 'サーバ'` and the `Preferred: ` input is still open.
-- AC-14 (FR-24, FR-25): Given `md-lint.toml` = `"[[terms]]\npreferred = \"A\"\nvariants = [\"a\"]\n"`, when `2`, `e`, `Enter`, replacing the variants text with `a、ａ`, `Enter` are sent, then the screen shows `A <- a, ａ`; after `d`, the screen shows `Delete term 'A'? (y/n)`; after `y`, the screen shows `No terms.`
-- AC-15 (FR-28, FR-29): Given `a.md` = `"# A\n### B\n"` and no `md-lint.toml`, when `md-lint --tui a.md` starts and `1`, `r` are sent and the run finishes, then the screen shows `a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]` and the summary line ends with `in 1 files`.
-- AC-16 (FR-28): Given the `a.md` of AC-15 and no `md-lint.toml`, when the TUI starts with target `a.md`, `3` is pressed, `Down` is pressed until `heading-hierarchy` is selected, `Space`, `1`, `r` are sent and the run finishes, then no screen line contains `[heading-hierarchy]` and `md-lint.toml` does not exist.
+
+### Dictionary tab
+- AC-12 (FR-22, FR-23, FR-32, FR-70):
+  - Given an empty `md-lint.toml`, when `2` is pressed, then the screen shows `Dictionary: md-lint.toml` and `No terms.`
+  - After `a`, typing `サーバー` and `Enter`, then typing `サーバ, server` and `Enter`, the screen shows `サーバー <- サーバ, server`.
+  - After `Ctrl+S`, `md-lint.toml` is `"<config header>[[terms]]\npreferred = \"サーバー\"\nvariants = [\"サーバ\", \"server\"]\n"` and the status line shows `saved md-lint.toml`.
+- AC-13 (FR-26): Start in the Dictionary tab after AC-12. When `a`, typing `サーバ` and `Enter` are sent, then the status line shows `duplicate term 'サーバ'` and the `Preferred: ` input is still open.
+- AC-14 (FR-24, FR-25):
+  - Given `md-lint.toml` = `"[[terms]]\npreferred = \"A\"\nvariants = [\"a\"]\n"`.
+  - When `2`, `e` and `Enter` are sent, the variants text is replaced with `a、ａ` and `Enter` is sent.
+  - Then the screen shows `A <- a, ａ`.
+  - After `d`, the screen shows `Delete term 'A'? (y/n)`.
+  - After `y`, the screen shows `No terms.`
+
+### Lint tab
+- AC-15 (FR-28, FR-29):
+  - Given `a.md` = `"# A\n### B\n"` and no `md-lint.toml`.
+  - When `md-lint --tui a.md` starts and `1`, `r` are sent and the run finishes:
+  - then the screen shows `a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]` and the summary line ends with `in 1 files`.
+- AC-16 (FR-28):
+  - Given the `a.md` of AC-15 and no `md-lint.toml`.
+  - When the TUI starts with target `a.md`, `3` is pressed, then `Down` until `heading-hierarchy` is selected.
+  - Next, `Space`, `1` and `r` are sent and the run finishes.
+  - Then no screen line contains `[heading-hierarchy]` and `md-lint.toml` does not exist.
 - AC-17 (FR-30): When `md-lint --tui nope.md` starts and `1`, `r` are sent and the run finishes, then the status line shows `md-lint: nope.md: No such file or directory`.
 - AC-18 (FR-31): Given AC-15 after the run, when `t` is pressed, then `todo.md` exists with the content that `md-lint --todo a.md` would write, and the status line shows `wrote todo.md`. Before any run, `t` shows `no lint results yet`.
-- AC-19 (FR-14, FR-9): Given no `md-lint.toml`, when `3`, `Space` are pressed, then the tab bar title ends with ` *`; after `q`, the screen shows `Unsaved changes. Save before quitting? (y/n/Esc)`; after `Esc`, the TUI is still running; after `q`, `n`, the TUI exits and `md-lint.toml` does not exist.
-- AC-20 (FR-35): Given `md-lint.toml` is a directory, when `3`, `Space`, `Ctrl+S` are sent, then the status line starts with `cannot save md-lint.toml: ` and the tab bar title still ends with ` *`.
-- AC-21 (FR-7, FR-8): When the TUI runs in a real terminal (manual check) and the user presses `q` with no unsaved changes, then the shell prompt returns on the normal screen with echo enabled and exit code is 0.
-- AC-22 (FR-11, FR-12, FR-13): Given an empty `md-lint.toml`, when `2` is pressed, then the Dictionary tab is shown; after `Tab`, the Config tab; after `Shift+Tab`, the Dictionary tab; after `a`, typing `1` and `Esc`, the Dictionary tab is still shown with `No terms.` and no input open; after `Ctrl+C`, the TUI exits.
 
-- AC-23 (FR-36, FR-37, FR-38): Given no `md-lint.toml`, when the TUI starts and `3`, `j` are pressed, then the selected row is `[x] code-table-integrity  default`; after `k`, `[x] acronym-definition  default`; after `G`, `[x] word-lint  default`; after `g`, `[x] acronym-definition  default`; after `Ctrl+D`, `[x] paragraph-nesting  default`; after `Ctrl+U`, `[x] acronym-definition  default`.
-- AC-24 (FR-39, FR-40, FR-45): Given no `md-lint.toml`, when `3` is pressed, `section-size` is selected and `l` is pressed, then the box `Options: section-size` has a cyan border and the box `Rules` does not; after `i`, the `Input` popup shows `max_tokens = 1000_`; after `Esc`, `h`, the box `Rules` has a cyan border.
-- AC-25 (FR-41, FR-42, FR-70): Given an empty `md-lint.toml`, when `3`, `Space`, `:`, typing `w`, `Enter` are sent, then the key-hint line showed `:w_` before `Enter`, `md-lint.toml` is `"<config header># Acronyms such as RAG must be spelled out at first use. Known acronyms come from a built-in list and the [[acronyms]] of the configuration.\n[rules.acronym-definition]\n# Whether the rule runs (true or false).\nenabled = false\n"` and the status line shows `saved md-lint.toml`; after `:`, typing `q`, `Enter`, the TUI exits.
-- AC-26 (FR-42, FR-43): Given no `md-lint.toml`, when `3`, `Space`, `:`, typing `q`, `Enter` are sent, then the status line shows `unsaved changes (add ! to override)` and the TUI is still running; after `:`, typing `q!`, `Enter`, the TUI exits and `md-lint.toml` does not exist.
-- AC-27 (FR-42, FR-70): Given an empty `md-lint.toml`, when `3`, `Space`, `:`, typing `wq`, `Enter` are sent, then the TUI exits and `md-lint.toml` is `"<config header># Acronyms such as RAG must be spelled out at first use. Known acronyms come from a built-in list and the [[acronyms]] of the configuration.\n[rules.acronym-definition]\n# Whether the rule runs (true or false).\nenabled = false\n"`. Given `md-lint.toml` is a directory, the same keys leave the TUI running with the status line starting with `cannot save md-lint.toml: `.
-- AC-28 (FR-44): When `:`, typing `foo`, `Enter` are sent, then the status line shows `not a command: foo` and no input is open.
-- AC-29 (FR-46): Given no `md-lint.toml`, when the TUI starts, then the second-to-last screen line contains `j/k scroll  r run  f files  t todo.md  ? help  q quit`; after `3`, `j/k move  Space toggle  s severity  l/Enter options  ? help  q quit`; after `2`, `j/k move  h/l box  a add  e edit  d delete  p presets  ? help  q quit`; after `2`, `a`, `Enter apply  Esc cancel`.
-- AC-30 (FR-47, FR-9): Given `md-lint.toml` = `"[rules.code-table-integrity]\nenabled = false\nseverity = \"warning\"\n[rules.acronym-definition]\nseverity = \"error\"\n"`, when `3` is pressed and the TUI renders, then the cells of `[x]` on the `acronym-definition` row are green, the cells of `error` on that row are red, the cells of `[ ]` on the `code-table-integrity` row are dark gray, the cells of `warning` on that row are yellow, and the cells of `[3] Config` in the tab bar are bold and reversed.
-- AC-31 (FR-48, FR-53): Given `a.md` = `"# A\n### B\n"` and no `md-lint.toml`, when `md-lint --tui a.md` starts and `1`, `r` are sent and the run finishes, then the cells of the line `a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]` are red, the screen shows `Findings per rule`, and a screen line below it contains `heading-hierarchy` and `1`. Given `b.md` = `"Text.\n"` as the only target, the run shows `No findings.` and no screen line contains `Findings per rule`.
-- AC-32 (FR-49, FR-50): Given no `md-lint.toml`, when `2`, `a` are sent, then the screen shows `Input` and `Preferred: _` on a line that does not start at column 0; after `Esc`, `3`, `Space`, `q`, the screen shows `Confirm` and `Unsaved changes. Save before quitting? (y/n/Esc)`.
-- AC-33 (FR-51, FR-52): Given no `md-lint.toml`, when `3`, `?` are pressed, then the screen shows `Keys` and `:w :q :wq :q!    save/quit`; after `Space`, the first rule is still `[x] acronym-definition  default` and `Keys` is still shown; after `Esc`, no screen line contains `this help`.
+### Quitting, saving and global keys
+- AC-19 (FR-14, FR-9):
+  - Given no `md-lint.toml`, when `3` and `Space` are pressed, then the tab bar title ends with ` *`.
+  - After `q`, the screen shows `Unsaved changes. Save before quitting? (y/n/Esc)`.
+  - After `Esc`, the TUI is still running.
+  - After `q` and `n`, the TUI exits and `md-lint.toml` does not exist.
+- AC-20 (FR-35): Given `md-lint.toml` is a directory, when `3`, `Space` and `Ctrl+S` are sent, then the status line starts with `cannot save md-lint.toml: ` and the tab bar title still ends with ` *`.
+- AC-21 (FR-7, FR-8): This is a manual check in a real terminal. When the TUI runs and the user presses `q` with no unsaved changes, then the shell prompt returns on the normal screen with echo enabled. The exit code is 0.
+- AC-22 (FR-11, FR-12, FR-13):
+  - Given an empty `md-lint.toml`, when `2` is pressed, then the Dictionary tab is shown.
+  - After `Tab`, the Config tab is shown.
+  - After `Shift+Tab`, the Dictionary tab is shown.
+  - After `a`, typing `1` and `Esc`, the Dictionary tab is still shown with `No terms.` and no input open.
+  - After `Ctrl+C`, the TUI exits.
 
-- AC-34 (FR-54, FR-55, FR-56, FR-60, FR-70): Given an empty `md-lint.toml`, when `2` is pressed, then the screen shows `Acronyms` and `No acronyms.`; after `l`, the box `Acronyms` has a cyan border and the box `Dictionary: md-lint.toml` does not; after `a`, typing `RAG`, `Enter`, typing `Retrieval-Augmented Generation`, `Enter`, the screen shows `RAG  Retrieval-Augmented Generation`; after `Ctrl+S`, `md-lint.toml` is `"<config header>[[acronyms]]\nname = \"RAG\"\nexpansion = \"Retrieval-Augmented Generation\"\n"` and the status line shows `saved md-lint.toml`.
-- AC-35 (FR-59): In the Dictionary tab after AC-34, when `a`, typing `Rag`, `Enter` are sent, then the status line shows `invalid acronym 'Rag'` and the `Acronym: ` input is still open; after replacing the text with `RAG` and `Enter`, the status line shows `duplicate acronym 'RAG'`; after replacing the text with `AST`, `Enter`, typing ` `, `Enter`, the status line shows `empty expansion for 'AST'` and the `Expansion: ` input is still open.
-- AC-36 (FR-55, FR-57, FR-58, FR-60): Given `md-lint.toml` = `"[[terms]]\npreferred = \"A\"\nvariants = [\"a\"]\n\n[[acronyms]]\nname = \"RAG\"\nexpansion = \"x\"\n"`, when `2`, `l`, `e`, `Enter`, replacing the expansion text with `検索拡張生成`, `Enter` are sent, then the screen shows `RAG  検索拡張生成` and `A <- a`; after `d`, the screen shows `Delete acronym 'RAG'? (y/n)`; after `y`, the screen shows `No acronyms.`; after `h`, `d`, the screen shows `Delete term 'A'? (y/n)`.
+### Vim key bindings
+- AC-23 (FR-36, FR-37, FR-38):
+  - Given no `md-lint.toml`, when the TUI starts and `3`, `j` are pressed, then the selected row is `[x] code-table-integrity  default`.
+  - After `k`, the selected row is `[x] acronym-definition  default`.
+  - After `G`, the selected row is `[x] word-lint  default`.
+  - After `g`, the selected row is `[x] acronym-definition  default`.
+  - After `Ctrl+D`, the selected row is `[x] paragraph-nesting  default`.
+  - After `Ctrl+U`, the selected row is `[x] acronym-definition  default`.
+- AC-24 (FR-39, FR-40, FR-45):
+  - Given no `md-lint.toml`, the user presses `3`, selects `section-size` and presses `l`.
+  - Then the box `Options: section-size` has a cyan border and the box `Rules` does not.
+  - After `i`, the `Input` popup shows `max_tokens = 1000_`.
+  - After `Esc` and `h`, the box `Rules` has a cyan border.
+- AC-25 (FR-41, FR-42, FR-70):
+  - Given an empty `md-lint.toml`, the keys `3`, `Space` and `:` are sent, followed by typing `w` and `Enter`.
+  - Before `Enter`, the key-hint line showed `:w_`.
+  - Then `md-lint.toml` is `"<config header># Acronyms such as RAG must be spelled out at first use. Known acronyms come from a built-in list and the [[acronyms]] of the configuration.\n[rules.acronym-definition]\n# Whether the rule runs (true or false).\nenabled = false\n"`.
+  - The status line shows `saved md-lint.toml`.
+  - After `:`, typing `q` and `Enter`, the TUI exits.
+- AC-26 (FR-42, FR-43):
+  - Given no `md-lint.toml`, the keys `3`, `Space` and `:` are sent, followed by typing `q` and `Enter`.
+  - Then the status line shows `unsaved changes (add ! to override)` and the TUI is still running.
+  - After `:`, typing `q!` and `Enter`, the TUI exits and `md-lint.toml` does not exist.
+- AC-27 (FR-42, FR-70):
+  - Given an empty `md-lint.toml`, the keys `3`, `Space` and `:` are sent, followed by typing `wq` and `Enter`.
+  - Then the TUI exits and `md-lint.toml` is `"<config header># Acronyms such as RAG must be spelled out at first use. Known acronyms come from a built-in list and the [[acronyms]] of the configuration.\n[rules.acronym-definition]\n# Whether the rule runs (true or false).\nenabled = false\n"`.
+  - Given `md-lint.toml` is a directory, the same keys leave the TUI running with the status line starting with `cannot save md-lint.toml: `.
+- AC-28 (FR-44): When `:`, typing `foo` and `Enter` are sent, then the status line shows `not a command: foo` and no input is open.
 
-- AC-37 (FR-61, FR-62): Given no `md-lint.toml`, when the TUI starts, `3` is pressed and `Down` is pressed until `section-size` is selected, then the screen shows a box titled `Help` of 9 rows directly above the box `Options: section-size`, both in the right column, the Help box's top border on the row below the tab bar and the Options box's bottom border on the row above the key-hint line, and the text inside the Help box, its lines trimmed and joined with single spaces, is `Sections that are too long or too short.`
-- AC-38 (FR-63): In the state of AC-37, when `l` is pressed, then the joined Help box text (as in AC-37) is `Most estimated tokens allowed in a section body. Type: integer  Default: 1000 Example: max_tokens = 2000`, and some screen line contains `Type: integer  Default: 1000` and some screen line contains `Example: max_tokens = 2000`; after `j`, some screen line contains `Example: min_lines = 1`; after `h`, the joined Help box text is again `Sections that are too long or too short.`
+### Look
+- AC-29 (FR-46):
+  - Given no `md-lint.toml`, when the TUI starts, then the second-to-last screen line contains `j/k scroll  r run  f files  t todo.md  ? help  q quit`.
+  - After `3`, it contains `j/k move  Space toggle  s severity  l/Enter options  ? help  q quit`.
+  - After `2`, it contains `j/k move  h/l box  a add  e edit  d delete  p presets  ? help  q quit`.
+  - After `2` and `a`, it contains `Enter apply  Esc cancel`.
+- AC-30 (FR-47, FR-9):
+  - Given `md-lint.toml` = `"[rules.code-table-integrity]\nenabled = false\nseverity = \"warning\"\n[rules.acronym-definition]\nseverity = \"error\"\n"`.
+  - When `3` is pressed and the TUI renders, then the cells of `[x]` on the `acronym-definition` row are green.
+  - The cells of `error` on that row are red.
+  - The cells of `[ ]` on the `code-table-integrity` row are dark gray.
+  - The cells of `warning` on that row are yellow.
+  - The cells of `[3] Config` in the tab bar are bold and reversed.
+- AC-31 (FR-48, FR-53):
+  - Given `a.md` = `"# A\n### B\n"` and no `md-lint.toml`.
+  - When `md-lint --tui a.md` starts and `1`, `r` are sent and the run finishes:
+  - then the cells of the line `a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]` are red;
+  - the screen shows `Findings per rule`, and a screen line below it contains `heading-hierarchy` and `1`.
+  - Given `b.md` = `"Text.\n"` as the only target, the run shows `No findings.` and no screen line contains `Findings per rule`.
+- AC-32 (FR-49, FR-50):
+  - Given no `md-lint.toml`, when `2` and `a` are sent, then the screen shows `Input` and `Preferred: _` on a line that does not start at column 0.
+  - After `Esc`, `3`, `Space` and `q`, the screen shows `Confirm` and `Unsaved changes. Save before quitting? (y/n/Esc)`.
+- AC-33 (FR-51, FR-52):
+  - Given no `md-lint.toml`, when `3` and `?` are pressed, then the screen shows `Keys` and `:w :q :wq :q!    save/quit`.
+  - After `Space`, the first rule is still `[x] acronym-definition  default` and `Keys` is still shown.
+  - After `Esc`, no screen line contains `this help`.
+
+### Acronyms
+- AC-34 (FR-54, FR-55, FR-56, FR-60 and FR-70):
+  - Given an empty `md-lint.toml`, when `2` is pressed, then the screen shows `Acronyms` and `No acronyms.`
+  - After `l`, the box `Acronyms` has a cyan border and the box `Dictionary: md-lint.toml` does not.
+  - After `a`, typing `RAG` and `Enter`, then typing `Retrieval-Augmented Generation` and `Enter`, the screen shows `RAG  Retrieval-Augmented Generation`.
+  - After `Ctrl+S`, `md-lint.toml` is `"<config header>[[acronyms]]\nname = \"RAG\"\nexpansion = \"Retrieval-Augmented Generation\"\n"` and the status line shows `saved md-lint.toml`.
+- AC-35 (FR-59):
+  - Start in the Dictionary tab after AC-34.
+  - When `a`, typing `Rag` and `Enter` are sent, then the status line shows `invalid acronym 'Rag'` and the `Acronym: ` input is still open.
+  - After replacing the text with `RAG` and `Enter`, the status line shows `duplicate acronym 'RAG'`.
+  - After replacing the text with `AST` and `Enter`, then typing ` ` and `Enter`, the status line shows `empty expansion for 'AST'` and the `Expansion: ` input is still open.
+- AC-36 (FR-55, FR-57, FR-58, FR-60):
+  - Given `md-lint.toml` = `"[[terms]]\npreferred = \"A\"\nvariants = [\"a\"]\n\n[[acronyms]]\nname = \"RAG\"\nexpansion = \"x\"\n"`.
+  - When `2`, `l`, `e` and `Enter` are sent, then the expansion text is replaced with `検索拡張生成` and `Enter` is sent.
+  - Then the screen shows `RAG  検索拡張生成` and `A <- a`.
+  - After `d`, the screen shows `Delete acronym 'RAG'? (y/n)`.
+  - After `y`, the screen shows `No acronyms.`
+  - After `h` and `d`, the screen shows `Delete term 'A'? (y/n)`.
+
+### Help box texts
+- AC-37 (FR-61, FR-62):
+  - Given no `md-lint.toml`, when the TUI starts, the user presses `3`, then `Down` until `section-size` is selected.
+  - Then the screen shows a box titled `Help` of 9 rows directly above the box `Options: section-size`, both in the right column.
+  - The Help box's top border is on the row below the tab bar.
+  - The Options box's bottom border is on the row above the key-hint line.
+  - The text inside the Help box, its lines trimmed and joined with single spaces, is `Sections that are too long or too short.`
+- AC-38 (FR-63):
+  - Start in the state of AC-37.
+  - When `l` is pressed, then the joined Help box text (as in AC-37) is `Most estimated tokens allowed in a section body. Type: integer  Default: 1000 Example: max_tokens = 2000`.
+  - Some screen line contains `Type: integer  Default: 1000` and some screen line contains `Example: max_tokens = 2000`.
+  - After `j`, some screen line contains `Example: min_lines = 1`.
+  - After `h`, the joined Help box text is again `Sections that are too long or too short.`
 - AC-39 (FR-62): Given no `md-lint.toml`, when `3` is pressed and `heading-hierarchy` is selected, then the right pane shows `No options.` and the joined Help box text is `Skipped heading levels, such as # followed by ###.`
-- AC-40 (FR-63): Given no `md-lint.toml`, when `3` is pressed, `duplicate-section` is selected and `l`, `j` are pressed, then some screen line contains `Type: float  Default: 0.9` and some screen line contains `Example: similarity = 0.8`.
-- AC-41 (FR-65): For every rule, a unit test checks that its description is not empty, and that every option has a non-empty description and an example that parses as a TOML value its type accepts and that differs from its default, and that each Help box text of FR-62 and FR-63, wrapped as rendered, takes at most 7 lines.
+- AC-40 (FR-63): Given no `md-lint.toml`, the user presses `3`, selects `duplicate-section` and presses `l`, `j`. Then some screen line contains `Type: float  Default: 0.9` and some screen line contains `Example: similarity = 0.8`.
+- AC-41 (FR-65): For every rule, a unit test checks these properties:
+  - its description is not empty;
+  - every option has a non-empty description;
+  - every option has an example that parses as a TOML value its type accepts and that differs from its default;
+  - each Help box text of FR-62 and FR-63, wrapped as rendered, takes at most 7 lines.
 
-- AC-42 (FR-4, FR-66, FR-60, FR-70): Given no `md-lint.toml`, when the TUI starts and `2` is pressed, then the screen shows `サーバー <- サーバ` and the tab bar title does not end with ` *`; after `3`, `Space`, `Ctrl+S`, `md-lint.toml` is a valid configuration whose `[[terms]]` equal the preset terms in preset order, it sets `enabled = false` in `[rules.acronym-definition]`, the file starts with `<config header>`, and the line `[rules.acronym-definition]` comes before the first line `[[terms]]`.
+### Preset terms in the TUI
+- AC-42 (FR-4, FR-66, FR-60, FR-70):
+  - Given no `md-lint.toml`, when the TUI starts and `2` is pressed, then the screen shows `サーバー <- サーバ` and the tab bar title does not end with ` *`.
+  - After `3`, `Space` and `Ctrl+S`, `md-lint.toml` is a valid configuration whose `[[terms]]` equal the preset terms in preset order.
+  - It sets `enabled = false` in `[rules.acronym-definition]`.
+  - The file starts with `<config header>`.
+  - The line `[rules.acronym-definition]` comes before the first line `[[terms]]`.
 - AC-43 (FR-66): Given no `md-lint.toml`, when the TUI starts and `q` is pressed, then the TUI exits without the unsaved-changes prompt and `md-lint.toml` does not exist.
-- AC-44 (FR-67, FR-68, FR-69): Given `md-lint.toml` = `"[[terms]]\npreferred = \"サーバ\"\nvariants = [\"server\"]\n"`, when `2`, `p` are sent, then the screen shows `Confirm` and `Add preset terms? (y/n)`; after `y`, the status line shows `added <n> preset terms` with `<n>` = the number of preset terms minus the number of preset terms that contain `サーバ` or `server`, the first term is still `サーバ <- server`, no screen line contains `サーバー <- サーバ`, and the tab bar title ends with ` *`; after `Ctrl+S`, `md-lint.toml` is a valid configuration whose first `[[terms]]` entry is `サーバ` and that has 1 + `<n>` terms.
-- AC-45 (FR-67): Given an empty `md-lint.toml`, when `2`, `p`, `n` are sent, then the screen shows `No terms.` and the tab bar title does not end with ` *`; after `p`, `Esc`, the same holds.
-- AC-46 (FR-68): Given an empty `md-lint.toml`, when `2`, `p`, `y`, `p`, `y` are sent, then the status line shows `added 0 preset terms`.
+- AC-44 (FR-67, FR-68, FR-69):
+  - Given `md-lint.toml` = `"[[terms]]\npreferred = \"サーバ\"\nvariants = [\"server\"]\n"`.
+  - When `2` and `p` are sent, then the screen shows `Confirm` and `Add preset terms? (y/n)`.
+  - After `y`:
+    - the status line shows `added <n> preset terms`, with `<n>` = the number of preset terms minus the number of preset terms that contain `サーバ` or `server`;
+    - the first term is still `サーバ <- server`;
+    - no screen line contains `サーバー <- サーバ`;
+    - the tab bar title ends with ` *`.
+  - After `Ctrl+S`, `md-lint.toml` is a valid configuration whose first `[[terms]]` entry is `サーバ` and that has 1 + `<n>` terms.
+- AC-45 (FR-67): Given an empty `md-lint.toml`, when `2`, `p` and `n` are sent, then the screen shows `No terms.` and the tab bar title does not end with ` *`. After `p` and `Esc`, the same holds.
+- AC-46 (FR-68): Given an empty `md-lint.toml`, the keys `2`, `p` and `y` are sent, then `p` and `y` again. Then the status line shows `added 0 preset terms`.
 
-- AC-47 (FR-71, FR-73, FR-34): Given `md-lint.toml` = `"# mine\n[rules.section-size]\nmax_tokens = 5 # keep\n"`, when `3` is pressed, `section-size` is selected and `s`, `Ctrl+S` are sent, then `md-lint.toml` is `"<config header># mine\n[rules.section-size]\nmax_tokens = 5 # keep\n# Severity of every finding of this rule (\"error\" or \"warning\").\nseverity = \"error\"\n"`; after `s`, `s`, `Ctrl+S`, `md-lint.toml` is `"<config header># mine\n[rules.section-size]\nmax_tokens = 5 # keep\n"`.
-- AC-48 (FR-71, FR-72): Given `md-lint.toml` = `"<config header>[rules.markup-noise]\nmax_blank_lines = 1\n"`, when `3`, `Space`, `Ctrl+S` are sent, then `md-lint.toml` is `"<config header>[rules.markup-noise]\nmax_blank_lines = 1\n\n# Acronyms such as RAG must be spelled out at first use. Known acronyms come from a built-in list and the [[acronyms]] of the configuration.\n[rules.acronym-definition]\n# Whether the rule runs (true or false).\nenabled = false\n"`.
-- AC-49 (FR-73): Given `md-lint.toml` = `"rules.word-lint = { enabled = false }\n"`, when `3` is pressed, `word-lint` is selected and `s`, `Ctrl+S` are sent, then `md-lint.toml` is `"<config header>rules.word-lint = { enabled = false, severity = \"error\" }\n"`.
-- AC-50 (FR-74, FR-77, FR-9): Given `a.md` and `b.md`, each `"# A\n### B\n"`, and an empty `md-lint.toml`, when `md-lint --tui` starts and `1`, `f` are sent, then the screen shows `Files`, `[x] ./a.md` and `[x] ./b.md`; after `Space`, the screen shows `[ ] ./a.md` and `[x] ./b.md`, and the first screen line ends with ` *`.
-- AC-51 (FR-81, FR-79): Continuing AC-50, when `Esc`, `r` are sent and the run finishes, then no screen line contains `./a.md:` and the summary line is `1 errors, 1 warnings in 1 files`.
+### Comments in the saved file
+- AC-47 (FR-71, FR-73, FR-34):
+  - Given `md-lint.toml` = `"# mine\n[rules.section-size]\nmax_tokens = 5 # keep\n"`.
+  - When the user presses `3`, selects `section-size` and sends `s` and `Ctrl+S`, then `md-lint.toml` is `"<config header># mine\n[rules.section-size]\nmax_tokens = 5 # keep\n# Severity of every finding of this rule (\"error\" or \"warning\").\nseverity = \"error\"\n"`.
+  - After `s`, `s` and `Ctrl+S`, `md-lint.toml` is `"<config header># mine\n[rules.section-size]\nmax_tokens = 5 # keep\n"`.
+- AC-48 (FR-71, FR-72):
+  - Given `md-lint.toml` = `"<config header>[rules.markup-noise]\nmax_blank_lines = 1\n"`.
+  - When `3`, `Space` and `Ctrl+S` are sent, then `md-lint.toml` is `"<config header>[rules.markup-noise]\nmax_blank_lines = 1\n\n# Acronyms such as RAG must be spelled out at first use. Known acronyms come from a built-in list and the [[acronyms]] of the configuration.\n[rules.acronym-definition]\n# Whether the rule runs (true or false).\nenabled = false\n"`.
+- AC-49 (FR-73): Given `md-lint.toml` = `"rules.word-lint = { enabled = false }\n"`, the user presses `3`, selects `word-lint` and sends `s` and `Ctrl+S`. Then `md-lint.toml` is `"<config header>rules.word-lint = { enabled = false, severity = \"error\" }\n"`.
+
+### Selecting files
+- AC-50 (FR-74, FR-77, FR-9):
+  - Given `a.md` and `b.md`, each `"# A\n### B\n"`, and an empty `md-lint.toml`.
+  - When `md-lint --tui` starts and `1`, `f` are sent, then the screen shows `Files`, `[x] ./a.md` and `[x] ./b.md`.
+  - After `Space`, the screen shows `[ ] ./a.md` and `[x] ./b.md`, and the first screen line ends with ` *`.
+- AC-51 (FR-81, FR-79): Continuing AC-50, when `Esc` and `r` are sent and the run finishes, then no screen line contains `./a.md:` and the summary line is `1 errors, 1 warnings in 1 files`.
 - AC-52 (FR-82, FR-32): Continuing AC-50, when `Ctrl+S` is sent, then `md-lint.toml` is `"<config header># Files that md-lint does not lint (paths as shown in the TUI).\nexclude = [\"a.md\"]\n"`.
-- AC-53 (FR-74, FR-80, FR-77, FR-82): Given `a.md` and `b.md` and `md-lint.toml` = `"exclude = [\"a.md\", \"gone.md\"]\n"`, when `md-lint --tui` starts and `1`, `f` are sent, then the screen shows `[ ] ./a.md` and `[x] ./b.md`; after `Space`, `Ctrl+S`, `md-lint.toml` is `"<config header>exclude = [\"gone.md\"]\n"`; after another `Space`, `Ctrl+S`, it is `"<config header>exclude = [\"gone.md\", \"a.md\"]\n"`.
-- AC-54 (FR-78): Given `a.md` and `b.md` and an empty `md-lint.toml`, when `1`, `f`, `a` are sent, then the screen shows `[ ] ./a.md` and `[ ] ./b.md`; after `j`, `Space`, `a`, the screen shows `[x] ./a.md` and `[x] ./b.md`.
-- AC-55 (FR-74, FR-75): Given an empty directory and an empty `md-lint.toml`, when `1`, `f` are sent, then the screen shows `No files.`; after `Esc`, creating `c.md` and sending `f`, the screen shows `[x] ./c.md`.
-- AC-56 (FR-79, FR-46): Given `a.md` and an empty `md-lint.toml`, when `1`, `f` are sent, then the key-hint line is `j/k move  Space toggle  a all  Esc close`; after `3`, the screen still shows `Files`; after `q`, no screen line contains `Files` and the Lint tab key-hint line is `j/k scroll  r run  f files  t todo.md  ? help  q quit`.
-- AC-57 (FR-81, contract C-39): Given `a.md` and `docs/b.md`, each `"# A\n### B\n"`, and `md-lint.toml` = `"exclude = [\"./a.md\", \"docs/b.md\"]\n"`, when `md-lint .` runs, then stdout is empty and exit code is 0; when `md-lint a.md docs` runs, stdout is empty and exit code is 0.
+- AC-53 (FR-74, FR-80, FR-77, FR-82):
+  - Given `a.md` and `b.md` and `md-lint.toml` = `"exclude = [\"a.md\", \"gone.md\"]\n"`.
+  - When `md-lint --tui` starts and `1`, `f` are sent, then the screen shows `[ ] ./a.md` and `[x] ./b.md`.
+  - After `Space` and `Ctrl+S`, `md-lint.toml` is `"<config header>exclude = [\"gone.md\"]\n"`.
+  - After another `Space` and `Ctrl+S`, it is `"<config header>exclude = [\"gone.md\", \"a.md\"]\n"`.
+- AC-54 (FR-78):
+  - Given `a.md` and `b.md` and an empty `md-lint.toml`, when `1`, `f` and `a` are sent, then the screen shows `[ ] ./a.md` and `[ ] ./b.md`.
+  - After `j`, `Space` and `a`, the screen shows `[x] ./a.md` and `[x] ./b.md`.
+- AC-55 (FR-74, FR-75):
+  - Given an empty directory and an empty `md-lint.toml`, when `1` and `f` are sent, then the screen shows `No files.`
+  - After `Esc`, creating `c.md` and sending `f`, the screen shows `[x] ./c.md`.
+- AC-56 (FR-79, FR-46):
+  - Given `a.md` and an empty `md-lint.toml`, when `1` and `f` are sent, then the key-hint line is `j/k move  Space toggle  a all  Esc close`.
+  - After `3`, the screen still shows `Files`.
+  - After `q`, no screen line contains `Files` and the Lint tab key-hint line is `j/k scroll  r run  f files  t todo.md  ? help  q quit`.
+- AC-57 (FR-81, contract C-39):
+  - Given `a.md` and `docs/b.md`, each `"# A\n### B\n"`, and `md-lint.toml` = `"exclude = [\"./a.md\", \"docs/b.md\"]\n"`.
+  - When `md-lint .` runs, then stdout is empty and exit code is 0.
+  - When `md-lint a.md docs` runs, stdout is empty and exit code is 0.
 - AC-58 (contract C-40): Given `md-lint.toml` = `"exclude = \"a.md\"\n"` and `a.md`, when `md-lint a.md` runs, then stderr is `md-lint: md-lint.toml: invalid config: invalid value for 'exclude': expected array of strings` and exit code is 2.
-- AC-59 (FR-83, FR-74, FR-81): Given `a.md`, `.docs/b.md`, `.git/c.md` and `.hidden.md`, each `"# A\n### B\n"`, and an empty `md-lint.toml`, when `md-lint --tui` starts and `1`, `f` are sent, then the screen shows `[x] ./.docs/b.md` and `[x] ./a.md` and no line contains `.hidden.md` or `.git/c.md`; after `Esc`, `r` and the run finishes, the summary line is `2 errors, 2 warnings in 2 files`. When `md-lint .` runs, stdout contains no line with `.docs/b.md`.
+- AC-59 (FR-83, FR-74, FR-81):
+  - Given the files `a.md`, `.docs/b.md`, `.git/c.md` and `.hidden.md` and an empty `md-lint.toml`. Each file is `"# A\n### B\n"`.
+  - When `md-lint --tui` starts and `1`, `f` are sent, then the screen shows `[x] ./.docs/b.md` and `[x] ./a.md` and no line contains `.hidden.md` or `.git/c.md`.
+  - After `Esc` and `r`, when the run finishes, the summary line is `2 errors, 2 warnings in 2 files`.
+  - When `md-lint .` runs, stdout contains no line with `.docs/b.md`.
 
 ## Out of Scope
 - Mouse support and custom key bindings.

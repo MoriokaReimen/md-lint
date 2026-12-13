@@ -11,6 +11,9 @@
 #
 # An unknown rule, an unknown key or a value of the wrong type is an error (exit code 2).
 
+# Files that are not linted (displayed path, compared as plain strings). todo.md is md-lint's own --todo output.
+exclude = ["todo.md"]
+
 # Acronyms such as "RAG" must be spelled out at first use.
 # Known acronyms come from a built-in list and from [[acronyms]] at the end of this file.
 # No options of its own.
@@ -98,7 +101,20 @@ vague_words = []
 [rules.secret-pattern]
 enabled = true
 # A match that contains any of these strings is not reported.
-allow = []
+# Changed from the default: the fake example values in specs/secret-pattern/requirement.md.
+allow = [
+  "AKIAABCDEFGHIJKLMNOP",  # pragma: allowlist secret
+  "ghp_abcdefghijabcdefghijabcdefghijabcdef",  # pragma: allowlist secret
+  "sk-ant-abcdefghijklmnopqrstu",  # pragma: allowlist secret
+  "/home/aoi",
+  "C:\\Users\\taro",
+  "taro@corp.co.jp",
+  "03-1234-5678",
+  "192.168.0.10",
+  "10.0.0.0",
+  "172.16.0.0",
+  "192.168.0.0",
+]
 
 # Sections that are too long or too short.
 [rules.section-size]
@@ -15470,3 +15486,83 @@ expansion = "Cross-Site Scripting"
 [[acronyms]]
 name = "YAGNI"
 expansion = "You Aren't Gonna Need It"
+
+[[acronyms]]
+name = "AC"
+expansion = "Acceptance Criterion"
+
+[[acronyms]]
+name = "ALL"
+expansion = "all checks (verdict word)"
+
+[[acronyms]]
+name = "ATX"
+expansion = "Atx-style heading (# prefix)"
+
+[[acronyms]]
+name = "CJK"
+expansion = "Chinese, Japanese and Korean"
+
+[[acronyms]]
+name = "CR"
+expansion = "Carriage Return"
+
+[[acronyms]]
+name = "CRLF"
+expansion = "Carriage Return + Line Feed"
+
+[[acronyms]]
+name = "FAIL"
+expansion = "failed (verdict word)"
+
+[[acronyms]]
+name = "FR"
+expansion = "Functional Requirement"
+
+[[acronyms]]
+name = "GFM"
+expansion = "GitHub Flavored Markdown"
+
+[[acronyms]]
+name = "JIS"
+expansion = "Japanese Industrial Standards"
+
+[[acronyms]]
+name = "LF"
+expansion = "Line Feed"
+
+[[acronyms]]
+name = "NFKC"
+expansion = "Unicode Normalization Form KC"
+
+[[acronyms]]
+name = "OKF"
+expansion = "Open Knowledge Format"
+
+[[acronyms]]
+name = "PASS"
+expansion = "passed (verdict word)"
+
+[[acronyms]]
+name = "PATH"
+expansion = "a file or directory operand"
+
+[[acronyms]]
+name = "SARIF"
+expansion = "Static Analysis Results Interchange Format"
+
+[[acronyms]]
+name = "SPEC"
+expansion = "the OKF specification document"
+
+[[acronyms]]
+name = "URI"
+expansion = "Uniform Resource Identifier"
+
+[[acronyms]]
+name = "US"
+expansion = "United States"
+
+[[acronyms]]
+name = "UTF"
+expansion = "Unicode Transformation Format"

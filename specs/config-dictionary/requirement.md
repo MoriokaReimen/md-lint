@@ -9,7 +9,10 @@ generated: { by: claude-code/claude-opus-5-5, at: "2026-12-13T14:00:00Z" }
 # Dictionary in the configuration file
 
 ## Summary
-The terms read by rule [word-lint](../word-lint/requirement.md) and the acronyms read by rule [acronym-definition](../acronym-definition/requirement.md) live in the configuration file (contract C-24) as top-level `[[terms]]` and `[[acronyms]]` tables, next to the `[rules.<rule-id>]` tables. There is no separate dictionary file. md-lint ships a preset dictionary of common terms that the TUI writes into the configuration (spec [tui](../tui/requirement.md) FR-66, FR-67).
+The terms read by rule [word-lint](../word-lint/requirement.md) and the acronyms read by rule [acronym-definition](../acronym-definition/requirement.md) live in the configuration file (contract C-24).
+They are top-level `[[terms]]` and `[[acronyms]]` tables, next to the `[rules.<rule-id>]` tables. There is no separate dictionary file.
+
+md-lint ships a preset dictionary of common terms that the TUI writes into the configuration (spec [tui](../tui/requirement.md) FR-66, FR-67).
 
 ## Functional Requirements
 - FR-1: The configuration file may contain an array of tables `[[terms]]`. Each entry has exactly the keys `preferred` (string) and `variants` (array of strings).
@@ -20,7 +23,12 @@ The terms read by rule [word-lint](../word-lint/requirement.md) and the acronyms
 - FR-6: The configuration has no option that names a dictionary file: `dictionary` in `[rules.word-lint]` is an unknown key (contract C-27).
 - FR-7: md-lint contains a preset dictionary, compiled into the binary: a list of `[[terms]]` entries in the format of FR-1 and no `[[acronyms]]` entries.
 - FR-8: The preset dictionary has at least 3000 entries, and every entry has at least one variant.
-- FR-9: The preset entries come from four groups: Japanese katakana words with a final long vowel (`サーバー` <- `サーバ`, following JIS Z 8301 and 外来語の表記), Japanese words that technical writing writes in kana instead of kanji or the reverse (`できる` <- `出来る`, following 公用文作成の考え方), US English spellings (`color` <- `colour`), and the official casing of technology names (`GitHub` <- `Github`).
+- FR-9: The preset entries come from four groups:
+  - Japanese katakana words with a final long vowel (`サーバー` <- `サーバ`, following JIS Z 8301 and 外来語の表記).
+  - Japanese words that technical writing writes in kana instead of kanji or the reverse.
+    Example: `できる` <- `出来る`, following 公用文作成の考え方.
+  - US English spellings (`color` <- `colour`).
+  - The official casing of technology names (`GitHub` <- `Github`).
 - FR-10: The preset dictionary, written as `[[terms]]` tables, is a valid configuration under FR-1 and FR-4.
 
 ## Acceptance Criteria
@@ -35,7 +43,11 @@ The terms read by rule [word-lint](../word-lint/requirement.md) and the acronyms
 - AC-9 (FR-5): Given `md-lint.toml` = `"[[acronyms]]\nname = \"RAG\"\nexpansion = \" \"\n"` and `a.md` = `"x\n"`, when `md-lint a.md`, then stderr is `md-lint: md-lint.toml: invalid config: empty expansion for 'RAG'` and exit code is 2.
 - AC-10 (FR-5): Given `md-lint.toml` = `"[[acronyms]]\nname = \"RAG\"\nexpansion = \"a\"\n[[acronyms]]\nname = \"RAG\"\nexpansion = \"b\"\n"` and `a.md` = `"x\n"`, when `md-lint a.md`, then stderr is `md-lint: md-lint.toml: invalid config: duplicate acronym 'RAG'` and exit code is 2.
 - AC-11 (FR-6): Given `md-lint.toml` = `"[rules.word-lint]\ndictionary = \"dict.toml\"\n"` and `a.md` = `"x\n"`, when `md-lint a.md`, then stdout is empty, stderr is `md-lint: md-lint.toml: invalid config: unknown key 'rules.word-lint.dictionary'` and exit code is 2.
-- AC-12 (FR-7, FR-8, FR-10): A unit test checks that the preset dictionary has no acronyms, at least 3000 terms, at least one variant in every term, and that its text parses as a valid configuration.
+- AC-12 (FR-7, FR-8, FR-10): A unit test checks these properties of the preset dictionary:
+  - it has no acronyms;
+  - it has at least 3000 terms;
+  - every term has at least one variant;
+  - its text parses as a valid configuration.
 - AC-13 (FR-9): A unit test checks that the preset dictionary contains the terms `サーバー` with variant `サーバ`, `できる` with variant `出来る`, `color` with variant `colour` and `GitHub` with variant `Github`.
 
 ## Out of Scope

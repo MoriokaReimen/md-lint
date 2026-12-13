@@ -9,7 +9,10 @@ generated: { by: claude-code/claude-opus-5-5, at: "2026-12-12T12:01:16Z" }
 # Link and anchor integrity
 
 ## Summary
-Rule `link-integrity`. A broken reference sends an agent or a RAG pipeline down a wrong path. This rule checks local link targets and heading anchors. Every finding has severity `error` and is placed at the link's `[` or the image's `!`.
+Rule `link-integrity`.
+A broken reference sends an agent or a RAG pipeline down a wrong path.
+This rule checks local link targets and heading anchors.
+Every finding has severity `error` and is placed at the link's `[` or the image's `!`.
 
 ## Functional Requirements
 - FR-1: A destination is relative when it does not start with a URI scheme (`[A-Za-z][A-Za-z0-9+.-]*:`), with `/`, or with `#`.
@@ -17,8 +20,11 @@ Rule `link-integrity`. A broken reference sends an agent or a RAG pipeline down 
 - FR-3: A destination that starts with a URI scheme or with `/` is not checked.
 - FR-4: A destination `#<fragment>` is reported as `anchor not found: #<fragment>` when no heading in the same file has the slug `<fragment>`.
 - FR-5: A relative destination `<path>#<fragment>` whose path names an existing file ending in `.md` is reported as `anchor not found: <path>#<fragment>` when no heading in that file has the slug `<fragment>`.
-- FR-6: A heading's slug is its plain text, lower-cased, with every character removed that is not a Unicode letter, Unicode number, space, `-` or `_`, and each space then replaced by `-`.
-- FR-7: When several headings in a file have the same slug, the second gets the suffix `-1`, the third `-2`, and so on.
+- FR-6: A heading's slug is made from its plain text in three steps:
+  1. The text is lower-cased.
+  2. Every character is removed that is not a Unicode letter, Unicode number, space, `-` or `_`.
+  3. Each space is then replaced by `-`.
+- FR-7: When two or more headings in a file have the same slug, the second gets the suffix `-1`, the third `-2`, and so on.
 - FR-8: A fragment is percent-decoded before it is compared with slugs. The comparison is exact.
 - FR-9: Reference-style links and images are checked through their link reference definitions. Unused definitions are not checked.
 

@@ -9,7 +9,9 @@ generated: { by: claude-code/claude-opus-5-5, at: "2026-12-13T18:00:00Z" }
 # App-wide contract
 
 ## Summary
-Rules shared by every feature: how md-lint is invoked, how findings are printed, which exit code it returns, and how it is configured. Each feature spec defines one rule; its rule ID is the feature name.
+Rules shared by every feature: how to invoke md-lint, how it prints findings and which exit code it returns.
+They also cover how md-lint is configured.
+Each feature spec defines one rule; its rule ID is the feature name.
 
 ## Requirements
 
@@ -34,7 +36,7 @@ Rules shared by every feature: how md-lint is invoked, how findings are printed,
 - C-14: `<severity>` is `error` or `warning`. Each feature spec gives the default severity of every finding it defines.
 - C-15: `<line>` is 1-based and counts every line of the original file, frontmatter included.
 - C-16: `<column>` is 1-based and counts Unicode scalar values (characters), not bytes.
-- C-17: Findings are ordered by file (C-7), then line, then column, then rule ID, then message.
+- C-17: Findings are ordered by file (C-7), then line and then column. Ties are ordered by rule ID, then message.
 - C-18: With no findings, stdout is empty.
 
 ### Exit codes
@@ -47,8 +49,20 @@ Rules shared by every feature: how md-lint is invoked, how findings are printed,
 ### Configuration
 - C-24: `--config <FILE>` names the configuration file. Without it, `md-lint.toml` in the current directory is used if it exists. Otherwise every rule uses its defaults.
 - C-25: A `--config` file that does not exist prints `md-lint: <file>: No such file or directory` to stderr and exits with code 2 without linting.
-- C-26: Each rule is configured in a table `[rules.<rule-id>]`. Every rule accepts `enabled` (boolean, default `true`) and `severity` (`"error"` or `"warning"`; when set, it replaces the severity of every finding of that rule). Rule-specific keys are defined in each feature spec. Besides `rules`, the only top-level keys are the dictionary tables `[[terms]]` and `[[acronyms]]` (spec [config-dictionary](config-dictionary/requirement.md)) and `exclude` (C-39).
-- C-27: A configuration that is not valid TOML, names an unknown rule, has an unknown key, or has a value of the wrong type prints `md-lint: <file>: invalid config: <detail>` to stderr and exits with code 2 without linting. For an unknown rule `<detail>` is `unknown rule '<rule-id>'`; for an unknown key it is `unknown key '<dotted.key>'`.
+- C-26: Each rule is configured in a table `[rules.<rule-id>]`. Every rule accepts two keys:
+  - `enabled` (boolean, default `true`).
+  - `severity` (`"error"` or `"warning"`). When set, it replaces the severity of every finding of that rule.
+
+  Rule-specific keys are defined in each feature spec. Besides `rules`, the only top-level keys are these:
+  - the dictionary tables `[[terms]]` and `[[acronyms]]` (spec [config-dictionary](config-dictionary/requirement.md));
+  - `exclude` (C-39).
+- C-27: A configuration is invalid when any of these holds:
+  - it is not valid TOML;
+  - it names an unknown rule;
+  - it has an unknown key;
+  - it has a value of the wrong type.
+
+  An invalid configuration prints `md-lint: <file>: invalid config: <detail>` to stderr and exits with code 2 without linting. For an unknown rule `<detail>` is `unknown rule '<rule-id>'`; for an unknown key it is `unknown key '<dotted.key>'`.
 - C-28: `--rule` (C-11) runs a rule even when the configuration sets `enabled = false` for it.
 - C-39: The configuration may have a top-level key `exclude`, an array of strings. A file (C-4, C-5) is not linted, and does not count as linted, when its displayed path (C-6) with every leading `./` removed equals an entry of `exclude` with every leading `./` removed. Entries are compared as plain strings: no glob patterns and no other path normalization.
 - C-40: An `exclude` value that is not an array of strings makes the configuration invalid (C-27) with `<detail>` = `invalid value for 'exclude': expected array of strings`.
@@ -57,13 +71,24 @@ Rules shared by every feature: how md-lint is invoked, how findings are printed,
 - C-34: md-lint runs on a tokio multi-thread runtime (`#[tokio::main]`).
 - C-35: Input files are read with `tokio::fs`, and the per-file rules of each file run in a separate `tokio::task::spawn_blocking` task, so files are read and linted in parallel.
 - C-36: At most `std::thread::available_parallelism()` lint tasks run at the same time.
-- C-37: Rules that need several files (e.g. `duplicate-section`, `link-integrity` anchors in other files) run after every input file has been read and parsed.
+- C-37: Rules that need more than one file (e.g. `duplicate-section`, `link-integrity` anchors in other files) run after every input file has been read and parsed.
 - C-38: Parallel execution never changes results: stdout, stderr, the TODO file and the exit code are byte-identical to a run that lints the files one by one. Findings follow C-17 order, and runtime error messages (C-22, C-23) are printed in C-7 order.
 
 ### Document model
-- C-29: Frontmatter is a block that starts on line 1 with a line that is exactly `---` (YAML) or `+++` (TOML) and ends at the next line that is exactly the same delimiter. Only rules that say so read frontmatter; all others treat the Markdown body after it as the document.
-- C-30: Prose is the text of paragraphs, headings, list items, block quotes and table cells. Code spans, fenced and indented code blocks, HTML blocks, inline HTML, link and image destinations, and frontmatter are not prose. A rule that inspects text inspects only prose unless its spec overrides this rule.
-- C-31: A sentence is a run of prose that ends at `。`, `！`, `？`, `!`, `?`, at `.` followed by whitespace, or at the end of a paragraph, heading, list item or table cell. A sentence's position is the position of its first non-whitespace character.
+- C-29: Frontmatter is a block that starts on line 1 with a line that is exactly `---` (YAML) or `+++` (TOML). It ends at the next line that is exactly the same delimiter. Only rules that say so read frontmatter; all others treat the Markdown body after it as the document.
+- C-30: Prose is the text of paragraphs, headings, list items, block quotes and table cells. These are not prose:
+  - code spans, fenced code blocks and indented code blocks;
+  - HTML blocks and inline HTML;
+  - link and image destinations;
+  - frontmatter.
+
+  A rule that inspects text inspects only prose unless its spec overrides this rule.
+- C-31: A sentence is a run of prose that ends at one of these:
+  - `。`, `！`, `？`, `!` or `?`;
+  - `.` followed by whitespace;
+  - the end of a paragraph, heading, list item or table cell.
+
+  A sentence's position is the position of its first non-whitespace character.
 - C-32: A heading's section is the heading and every line after it up to the next heading of any level, or the end of the file. Its body is that range without the heading line.
 - C-33: Phrase matching in a rule is case-insensitive for ASCII letters. An English phrase matches only at word boundaries; a Japanese phrase matches anywhere.
 

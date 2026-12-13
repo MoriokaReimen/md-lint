@@ -16,11 +16,16 @@ Test names carry FR/AC IDs (`specs/CLAUDE.md`).
 - Run the built binary through `env!("CARGO_BIN_EXE_<bin-name>")` with `std::process::Command`, unless `assert_cmd` is already a dev-dependency.
 - Assert the whole stdout, the whole stderr and the exit code. Do not use `contains` when the spec gives exact output.
 - Load fixtures by absolute path: `concat!(env!("CARGO_MANIFEST_DIR"), "/specs/<feature-name>/<file>")`. The working directory of a test is not guaranteed.
-- One test per AC at least. A test covering several ACs is split.
+- One test per AC at least. Split a test that covers more than one AC.
 
 ## Unit tests (`#[cfg(test)] mod tests`)
 - Pass Markdown as string literals; no file or process I/O.
-- Cover edge cases: empty input, only whitespace, no trailing newline, CRLF line endings, code blocks that look like the syntax being checked.
+- Cover these edge cases:
+  - empty input
+  - only whitespace
+  - no trailing newline
+  - CRLF line endings
+  - code blocks that look like the syntax being checked
 
 ## Always
 - Tests are deterministic: no network, clock or random input. Temporary files go in a directory unique to the test.

@@ -12,7 +12,7 @@ Activate this skill when the user:
 - Asks setup or configuration questions ("How do I configure a Next.js proxy?")
 - Requests code involving libraries ("Write a Prisma query for...")
 - Needs API references ("What are the Supabase auth methods?")
-- Mentions specific frameworks (React, Vue, Svelte, Express, Tailwind, etc.)
+- Mentions specific frameworks (React, Vue or Svelte; Express, Tailwind and others)
 
 ## How to Fetch Documentation
 
@@ -37,9 +37,9 @@ Call `query-docs` with:
 
 - `libraryId`: The selected Context7 library ID (e.g., `/vercel/next.js`)
 - `query`: What to look up in the library's documentation, scoped to a single concept
-- `version` (optional): The version the user's project uses or the question names, as written there (e.g., `15.4.3`, `^15.4.3`, `14`). Pass it here, not as a suffix of the library ID
+- `version` (optional): The version the user's project uses or the question names, as written there. Examples: `15.4.3`, `^15.4.3` or `14`. Pass it here, not as a suffix of the library ID
 
-If the user's question spans multiple distinct concepts (e.g. routing and auth and caching), make a separate `query-docs` call per concept with the same library ID, unless the question is about how the concepts interact — combined queries dilute ranking and return shallow results for each topic.
+If the user's question spans multiple distinct concepts (e.g. routing and auth and caching), make a separate `query-docs` call per concept with the same library ID. The exception is a question about how the concepts interact. Combined queries dilute ranking and return shallow results for each topic.
 
 ### Step 4: Use the Documentation
 

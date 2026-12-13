@@ -1,7 +1,7 @@
 ---
 type: Requirement
 title: Sentence complexity
-description: Report sentences with too many commas, double negation, a distant subject and predicate, chained passives or chained の modifiers.
+description: 'Report sentences with too many commas, double negation, a distant subject and predicate, chained passives or chained `の` modifiers.'
 status: draft
 generated: { by: claude-code/claude-opus-5-5, at: "2026-12-12T12:01:16Z" }
 ---
@@ -9,12 +9,31 @@ generated: { by: claude-code/claude-opus-5-5, at: "2026-12-12T12:01:16Z" }
 # Sentence complexity
 
 ## Summary
-Rule `sentence-complexity`. Complex sentences are hard for people to read and easy for models to misread. This rule uses simple heuristics on each sentence (contract C-31) and suggests splitting or simplifying it. Every finding has severity `warning`.
+Rule `sentence-complexity`.
+Complex sentences are hard for people to read and easy for models to misread.
+This rule uses simple heuristics on each sentence (contract C-31) and suggests splitting or simplifying it.
+Every finding has severity `warning`.
 
 ## Functional Requirements
 - FR-1: A sentence that contains more than `max_commas` of the characters `、`, `，` and `,` is reported as `too many commas in sentence (<n> > <max_commas>)` at the sentence's position.
 - FR-2: Option `max_commas` (integer, default `3`) sets the FR-1 limit.
-- FR-3: Each occurrence of a double-negation phrase is reported as `double negation '<phrase as written>'` at its first character. The phrases are: `ないわけではない`, `ないわけではありません`, `ないことはない`, `ないこともない`, `なくはない`, `なくもない`, `ないとは言えない`, `ないとはいえない`, `ないでもない`, `not uncommon`, `not unlike`, `not unusual`, `not unimportant`, `not impossible`, `not infrequent`, `not without`.
+- FR-3: Each occurrence of a double-negation phrase is reported as `double negation '<phrase as written>'` at its first character. The phrases are:
+  - `ないわけではない`
+  - `ないわけではありません`
+  - `ないことはない`
+  - `ないこともない`
+  - `なくはない`
+  - `なくもない`
+  - `ないとは言えない`
+  - `ないとはいえない`
+  - `ないでもない`
+  - `not uncommon`
+  - `not unlike`
+  - `not unusual`
+  - `not unimportant`
+  - `not impossible`
+  - `not infrequent`
+  - `not without`
 - FR-4: In a sentence, the subject marker is the first `は` or `が` whose preceding character is a kanji, a katakana or an ASCII letter or digit. When the number of characters after the marker up to the end of the sentence, terminal punctuation excluded, is greater than `max_subject_distance`, it is reported as `subject and predicate are far apart (<n> chars)` at the marker.
 - FR-5: Option `max_subject_distance` (integer, default `50`) sets the FR-4 limit.
 - FR-6: The passive count of a sentence is the number of occurrences of `され` and `られ` plus the number of matches of `(am|is|are|was|were|be|been|being) <word ending in "ed">`. A sentence whose passive count is greater than `max_passives` is reported as `too many passive forms in sentence (<n> > <max_passives>)` at the sentence's position.

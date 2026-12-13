@@ -9,7 +9,10 @@ generated: { by: claude-code/claude-opus-5-5, at: "2026-12-13T14:00:00Z" }
 # Terminology consistency
 
 ## Summary
-Rule `word-lint`. When one concept is written several ways (サーバ / サーバー, Github / GitHub), readers stumble and the same idea is split across different tokens. This rule checks every input file against the `[[terms]]` of the configuration file (spec [config-dictionary](../config-dictionary/requirement.md)): preferred terms and their variants. Every finding has severity `warning`.
+Rule `word-lint`.
+When one concept is written in more than one way (`サーバ` / `サーバー`, `Github` / `GitHub`), readers stumble and the same idea is split across different tokens.
+This rule checks every input file against the `[[terms]]` of the configuration file (spec [config-dictionary](../config-dictionary/requirement.md)): preferred terms and their variants.
+Every finding has severity `warning`.
 
 Overrides contract C-33: term matching is case-sensitive.
 
@@ -25,16 +28,16 @@ Overrides contract C-33: term matching is case-sensitive.
 - FR-9: (Removed: see config-dictionary FR-5.)
 
 ## Acceptance Criteria
-- AC-1 (FR-1, FR-3, FR-4): Given `md-lint.toml` = `"[[terms]]\npreferred = \"サーバー\"\nvariants = [\"サーバ\"]\n"` and `a.md` = `"サーバを起動し、サーバーを止める。\n"`, when `md-lint --rule word-lint a.md`, then stdout is `a.md:1:1: warning: 'サーバ' should be 'サーバー' [word-lint]` and exit code is 0.
+- AC-1 (FR-1, FR-3, FR-4): Given `md-lint.toml` = `"[[terms]]\npreferred = \"サーバー\"\nvariants = [\"サーバ\"]\n"` and `a.md` = `"サーバを起動し、サーバーを止める。\n"`. When `md-lint --rule word-lint a.md`, then stdout is `a.md:1:1: warning: 'サーバ' should be 'サーバー' [word-lint]` and exit code is 0.
 - AC-2 (FR-3, FR-4): Given `md-lint.toml` = `"[[terms]]\npreferred = \"GitHub\"\nvariants = [\"Github\", \"github\"]\n"` and `a.md` = `"Use Github, github, GITHUB and GitHub. Githubber.\n"`, when `md-lint --rule word-lint a.md`, then stdout is
-  ```
+  ```text
   a.md:1:5: warning: 'Github' should be 'GitHub' [word-lint]
   a.md:1:13: warning: 'github' should be 'GitHub' [word-lint]
   ```
   and exit code is 0.
 - AC-3 (FR-3): Given the `md-lint.toml` of AC-1 and `a.md` = ``"`サーバ`\n\n```\nサーバ\n```\n"``, when `md-lint --rule word-lint a.md`, then stdout is empty and exit code is 0.
 - AC-4 (FR-4): Given the `md-lint.toml` of AC-1, `a.md` = `"# サーバ\n"` and `b.md` = `"ok\n\nサーバ管理\n"`, when `md-lint --rule word-lint a.md b.md`, then stdout is
-  ```
+  ```text
   a.md:1:3: warning: 'サーバ' should be 'サーバー' [word-lint]
   b.md:3:1: warning: 'サーバ' should be 'サーバー' [word-lint]
   ```

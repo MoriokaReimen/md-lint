@@ -3,6 +3,7 @@
 These rules add to the root `CLAUDE.md`; they do not replace it. Where they touch a section of it, that section is named.
 
 ## Before the first feature
+Check these once, before the first feature starts.
 - There is no `Cargo.toml` yet. If it is missing, stop and ask before creating it (crate name, dependencies). Every command in `CLAUDE.md` → Commands needs it.
 - `.claude/settings.json` has a PostToolUse hook that runs `rustfmt --edition 2024` on every edited `.rs` file. `Cargo.toml` must set `edition = "2024"`, or `cargo fmt --all --check` (Completion Checklist) will disagree with the hook.
 
@@ -17,5 +18,6 @@ These rules add to the root `CLAUDE.md`; they do not replace it. Where they touc
 - Use Context7 before using a crate API not already used in this repo (see `context7.md`).
 
 ## Committing (`CLAUDE.md` → step 6)
+Commit only after the Completion Checklist passes.
 - Message format: `[<feature-name>] <imperative summary>`, matching the existing history (e.g. `[heading-levels] Report skipped heading levels`).
 - Commit feature work only on `feature/<feature-name>`, never directly on `master`.

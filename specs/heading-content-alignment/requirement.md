@@ -9,7 +9,10 @@ generated: { by: claude-code/claude-opus-5-5, at: "2026-12-12T12:01:16Z" }
 # Heading and content alignment
 
 ## Summary
-Rule `heading-content-alignment`. A heading with nothing under it makes an empty chunk, and a top-level section of long prose with no subheadings gives a chunker no place to split. This rule reports both. Every finding has severity `warning` and is placed at the heading's line, column 1.
+Rule `heading-content-alignment`.
+A heading with nothing under it makes an empty chunk, and a top-level section of long prose with no subheadings gives a chunker no place to split.
+This rule reports both.
+Every finding has severity `warning` and is placed at the heading's line, column 1.
 
 ## Functional Requirements
 - FR-1: A heading whose body (contract C-32) has no non-blank line and that is not directly followed by a heading of a deeper level is reported as `empty section '<heading text>'`.

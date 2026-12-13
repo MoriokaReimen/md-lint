@@ -9,7 +9,9 @@ generated: { by: claude-code/claude-opus-5-5, at: "2026-12-12T12:01:16Z" }
 # Section size
 
 ## Summary
-Rule `section-size`. A section that is too long fills the context window and splits badly; a section of one or two lines gives a chunk too little context. This rule reports both, using the section body defined in contract C-32.
+Rule `section-size`.
+A section that is too long fills the context window and splits badly; a section of one or two lines gives a chunk too little context.
+This rule reports both, using the section body defined in contract C-32.
 
 ## Functional Requirements
 - FR-1: The estimated token count of a body is `ceil(A / 4) + N`, where `A` is the number of ASCII characters and `N` the number of non-ASCII characters in the body, line breaks excluded. Code blocks count.
