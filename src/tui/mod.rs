@@ -1323,6 +1323,8 @@ mod tests {
         let mut app = tmp.app(&[]);
         select_rule(&mut app, "section-size");
         press(&mut app, KeyCode::Enter);
+        // Checked before the input opens: the centered popup (FR-49) covers the option row.
+        assert_shows(&app, "max_tokens = 1000  (default)");
         press(&mut app, KeyCode::Enter);
         replace_text(&mut app, "abc");
         press(&mut app, KeyCode::Enter);
@@ -1332,6 +1334,7 @@ mod tests {
             "{status}"
         );
         assert!(app.input_open());
+        press(&mut app, KeyCode::Esc);
         assert_shows(&app, "max_tokens = 1000  (default)");
     }
 
@@ -2501,7 +2504,7 @@ mod tests {
     }
 
     #[test]
-    fn ac_37_fr_61_fr_62_help_box_below_the_options_box() {
+    fn ac_37_fr_61_fr_62_help_box_above_the_options_box() {
         let tmp = Tmp::new("ac_37");
         let mut app = tmp.app(&[]);
         select_rule(&mut app, "section-size");
@@ -2512,7 +2515,15 @@ mod tests {
         else {
             panic!("boxes missing:\n{}", screen(&app).join("\n"));
         };
-        assert!(h_row > o_row, "Help box is not below the Options box");
+        // Row 0 is the tab bar, row 22 the key-hint line (FR-9).
+        assert_eq!(h_row, 1, "Help box top border below the tab bar");
+        assert_eq!(box_bottom(&lines, h_row, h_left), 9, "Help box is 9 rows");
+        assert_eq!(o_row, 10, "Options box directly below the Help box");
+        assert_eq!(
+            box_bottom(&lines, o_row, o_left),
+            21,
+            "Options box bottom border above the key-hint line"
+        );
         assert_eq!(
             (h_left, h_right),
             (o_left, o_right),
@@ -2523,30 +2534,21 @@ mod tests {
     }
 
     #[test]
-    fn fr_61_options_box_fits_its_lines_and_help_takes_the_rest() {
+    fn fr_61_help_box_has_fixed_height_and_options_take_the_rest() {
         let tmp = Tmp::new("fr_61");
         let mut app = tmp.app(&[]);
-        for (id, rows) in [
-            ("heading-hierarchy", 1),
-            ("section-size", 2),
-            ("markup-noise", 3),
-        ] {
+        for id in ["heading-hierarchy", "section-size", "markup-noise"] {
             press(&mut app, KeyCode::Home);
             select_rule(&mut app, id);
             let lines = screen_chars(&app);
-            let (o_row, o_left, _) = find_box(&lines, &format!("Options: {id}")).unwrap();
             let (h_row, h_left, _) = find_box(&lines, "Help").unwrap();
-            assert_eq!(box_bottom(&lines, o_row, o_left), o_row + rows + 1, "{id}");
-            assert_eq!(
-                h_row,
-                o_row + rows + 2,
-                "{id}: Help box right below Options"
-            );
+            let (o_row, o_left, _) = find_box(&lines, &format!("Options: {id}")).unwrap();
+            assert_eq!((h_row, box_bottom(&lines, h_row, h_left)), (1, 9), "{id}");
             // Rows 22 and 23 are the key-hint and status lines (FR-9).
             assert_eq!(
-                box_bottom(&lines, h_row, h_left),
-                21,
-                "{id}: Help box to the bottom"
+                (o_row, box_bottom(&lines, o_row, o_left)),
+                (10, 21),
+                "{id}: Options box takes the rest"
             );
         }
     }
