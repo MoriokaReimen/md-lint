@@ -171,6 +171,7 @@ fn ac_59_fr_83_c_5_plain_run_skips_dot_directories() {
     sandbox
         .write("a.md", A_BAD)
         .write(".docs/b.md", A_BAD)
+        .write(".git/c.md", A_BAD)
         .write(".hidden.md", A_BAD)
         .write("md-lint.toml", "");
     assert_eq!(sandbox.run(&["."]), out(&a_bad_findings("./a.md"), 1));

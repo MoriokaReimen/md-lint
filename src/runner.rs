@@ -113,11 +113,18 @@ pub fn check_documents(docs: &[Document], settings: &Settings) -> Vec<Finding> {
     findings
 }
 
+/// Whether the directory search skips an entry: dot names (C-5), except directories
+/// other than `.git` when `dot_dirs` is set (FR-83).
+fn skipped(name: &str, is_dir: bool, dot_dirs: bool) -> bool {
+    name.starts_with('.') && !(dot_dirs && is_dir && name != ".git")
+}
+
 /// Lists the Markdown files under `dir` (contract C-5) as displayed paths (contract C-6),
 /// unsorted. `shown` is the displayed path of `dir`. A directory that cannot be read gives
 /// an error entry under its own displayed path; the walk goes on with the others.
 /// Symbolic links to directories are not followed, so a link cycle cannot repeat files.
-/// `dot_dirs` also enters directories whose name starts with `.` (spec `tui` FR-83).
+/// `dot_dirs` also enters directories whose name starts with `.`, except `.git`
+/// (spec `tui` FR-83).
 fn walk(
     dir: &Path,
     shown: &str,
@@ -134,7 +141,7 @@ fn walk(
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
-        if name.starts_with('.') && !(dot_dirs && is_dir) {
+        if skipped(&name, is_dir, dot_dirs) {
             continue;
         }
         let shown = format!("{shown}/{name}");
@@ -378,20 +385,28 @@ mod tests {
         }
     }
 
-    const DOT_FILES: [&str; 5] = [
+    const DOT_FILES: [&str; 8] = [
         "a.md",
         ".hidden.md",
         ".docs/b.md",
         ".docs/.c.md",
         ".docs/.deep/d.md",
+        ".git/c.md",
+        ".docs/.git/e.md",
+        ".github/f.md",
     ];
 
     #[test]
-    fn fr_83_tui_walk_enters_dot_directories_but_skips_dot_files() {
+    fn fr_83_tui_walk_enters_dot_directories_but_skips_dot_files_and_git() {
         let tmp = Tmp::new("fr_83_tui", &DOT_FILES);
         assert_eq!(
             tui_files(&tmp.0, &[".".to_string()]),
-            ["./.docs/.deep/d.md", "./.docs/b.md", "./a.md"]
+            [
+                "./.docs/.deep/d.md",
+                "./.docs/b.md",
+                "./.github/f.md",
+                "./a.md"
+            ]
         );
         assert_eq!(
             tui_files(&tmp.0, &["a.md".to_string(), ".docs/".to_string()]),
