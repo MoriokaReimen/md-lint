@@ -8,7 +8,7 @@ use regex::Regex;
 use unicode_normalization::UnicodeNormalization;
 
 use super::Rule;
-use super::word_lint::{self, Acronym};
+use super::word_lint::Acronym;
 use crate::config::{Config, RuleConfig};
 use crate::document::{Document, ProseBlock};
 use crate::finding::{Finding, Severity};
@@ -40,12 +40,9 @@ impl Rule for AcronymDefinition {
         "acronym-definition"
     }
 
-    /// Loads the `[[acronyms]]` of word-lint's dictionary, whether or not `word-lint` is
-    /// active (spec FR-6, FR-7), and stores them as `Vec<Acronym>`.
+    /// Stores the `[[acronyms]]` of the configuration as `Vec<Acronym>` (spec FR-6).
     fn prepare(&self, config: &mut RuleConfig, all: &Config) -> Result<(), String> {
-        if let Some(acronyms) = word_lint::load(all, word_lint::parse_acronyms)? {
-            config.set_data(acronyms);
-        }
+        config.set_data(all.acronyms.clone());
         Ok(())
     }
 
@@ -92,7 +89,7 @@ fn first_uses(doc: &Document) -> FirstUses<'_> {
     first
 }
 
-/// Whether `name` is in the built-in list or among the dictionary acronyms (spec FR-4).
+/// Whether `name` is in the built-in list or among the configured acronyms (spec FR-4).
 fn is_known(name: &str, known: &[Acronym]) -> bool {
     BUILT_IN.contains(&name) || known.iter().any(|item| item.name == name)
 }
@@ -126,8 +123,8 @@ fn acronyms(text: &str) -> Vec<Range<usize>> {
 }
 
 /// Whether `word` is an acronym (spec FR-1): 2 to 10 ASCII uppercase letters and digits,
-/// starting with a letter, with at least two uppercase letters. Also validates dictionary
-/// names (word-lint FR-9).
+/// starting with a letter, with at least two uppercase letters. Also validates the
+/// `[[acronyms]]` names of the configuration (config-dictionary FR-5).
 pub(crate) fn is_acronym(word: &str) -> bool {
     let upper = word.bytes().filter(u8::is_ascii_uppercase).count();
     (2..=10).contains(&word.len())
@@ -372,6 +369,36 @@ mod tests {
         assert_eq!(
             lint_with("RAG is used. Rag too.\n", &with_dictionary(&["RAG"])),
             [inconsistent((1, 14), "Rag", "RAG", 1)]
+        );
+    }
+
+    /// Runs `prepare` with `all` and then `check` on `markdown`.
+    fn prepare_and_lint(all: &Config, markdown: &str) -> Vec<(usize, usize, String)> {
+        let mut config = RuleConfig::defaults(&AcronymDefinition);
+        AcronymDefinition.prepare(&mut config, all).unwrap();
+        lint_with(markdown, &config)
+    }
+
+    #[test]
+    fn fr_6_prepare_reads_the_acronyms_of_the_configuration() {
+        let all = Config {
+            acronyms: vec![Acronym {
+                name: "RAG".to_string(),
+                expansion: "x".to_string(),
+            }],
+            ..Config::default()
+        };
+        assert_eq!(
+            prepare_and_lint(&all, "RAG and AST.\n"),
+            [undefined(1, 9, "AST")]
+        );
+    }
+
+    #[test]
+    fn fr_6_prepare_without_acronyms_keeps_only_the_built_in_list() {
+        assert_eq!(
+            prepare_and_lint(&Config::default(), "RAG and API.\n"),
+            [undefined(1, 1, "RAG")]
         );
     }
 

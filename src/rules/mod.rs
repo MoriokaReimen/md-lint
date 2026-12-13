@@ -47,12 +47,12 @@ pub trait Rule: Send + Sync {
     }
 
     /// Runs once before linting when the rule is active. A rule that needs something
-    /// outside the Markdown (a dictionary file, today's date) loads it here and stores it
+    /// outside the Markdown (the configured terms, today's date) loads it here and stores it
     /// with [`RuleConfig::set_data`], which keeps `check` pure.
     ///
     /// `all` is the whole configuration, read-only: its `dir` is the directory of the
     /// configuration file (empty for the current directory), and its `rules` let a rule read
-    /// another rule's options (acronym-definition reads word-lint's `dictionary`). An `Err`
+    /// another rule's options or the `[[terms]]` and `[[acronyms]]` of the configuration. An `Err`
     /// is printed as `md-lint: <message>` and ends the run with exit code 2 before any file
     /// is linted.
     fn prepare(&self, _config: &mut RuleConfig, _all: &Config) -> Result<(), String> {

@@ -4,8 +4,8 @@
 //! [`App`] never touches the real terminal: the event loop in [`crate::cli`] feeds it key
 //! events and a frame to draw on, so tests drive it with a `TestBackend`.
 //!
-//! The configuration and the dictionary are held as `toml_edit` documents and edited in
-//! place, so that saving keeps comments and untouched keys (FR-34).
+//! The configuration, with its `[[terms]]` and `[[acronyms]]`, is held as a `toml_edit`
+//! document and edited in place, so that saving keeps comments and untouched keys (FR-34).
 
 mod draw;
 mod edit;
@@ -20,19 +20,16 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use tokio::sync::oneshot;
 use toml_edit::DocumentMut;
 
-use crate::config::Config;
+use crate::config::{Config, preset_terms};
 use crate::finding::Severity;
 use crate::rules::acronym_definition::is_acronym;
-use crate::rules::word_lint::{Acronym, Term, parse_acronyms, parse_dictionary};
+use crate::rules::word_lint::{Acronym, Term};
 use crate::rules::{self, Rule};
 use crate::runner::{self, Outcome, Settings, io_reason};
 use crate::todo;
 
 /// The configuration file used when `--config` is not given (FR-4).
 const DEFAULT_CONFIG: &str = "md-lint.toml";
-
-/// The dictionary file used when the `dictionary` option is unset (FR-5).
-const DEFAULT_DICTIONARY: &str = "md-lint.dict.toml";
 
 /// The prompt of FR-14.
 const QUIT_PROMPT: &str = "Unsaved changes. Save before quitting? (y/n/Esc)";
@@ -69,6 +66,8 @@ enum Modal {
     Quit,
     /// The prompt of FR-25 for the selected term, or of FR-58 for the selected acronym.
     Delete,
+    /// The prompt of FR-67.
+    Presets,
     /// A text input.
     Input(Input),
     /// The command input of FR-41 with the text typed after `:`.
@@ -77,7 +76,7 @@ enum Modal {
     Help,
 }
 
-/// The whole state of the TUI: the configuration and dictionary being edited, the selected
+/// The whole state of the TUI: the configuration being edited, the selected
 /// tab and rows, an open text input or prompt, the status line and the last lint run.
 #[derive(Default)]
 pub struct App {
@@ -89,15 +88,16 @@ pub struct App {
     doc: DocumentMut,
     /// `doc` parsed; refreshed after every edit.
     config: Config,
-    /// The dictionary file relative to the configuration directory (FR-5).
-    dictionary: String,
-    /// The dictionary being edited; mirrors `terms` and `acronyms`.
-    dictionary_doc: DocumentMut,
+    /// True when the configuration file did not exist at start, so the TUI creates it
+    /// (FR-4, FR-60, FR-66).
+    created: bool,
+    /// The terms being edited. `doc` mirrors them once one is edited; until then a created
+    /// file holds the preset terms here only (FR-66).
     terms: Vec<Term>,
+    /// The acronyms being edited; mirrored in `doc`.
     acronyms: Vec<Acronym>,
     targets: Vec<String>,
     config_changed: bool,
-    dictionary_changed: bool,
     /// 0 Rules, 1 Dictionary, 2 Lint.
     tab: usize,
     rule: usize,
@@ -117,7 +117,7 @@ pub struct App {
     quit: bool,
 }
 
-/// Reads a file that may not exist yet: a missing file gives the empty text (FR-4, FR-5).
+/// Reads a file that may not exist yet: a missing file gives the empty text (FR-4).
 fn read_or_empty(path: &Path, shown: &str) -> Result<String, String> {
     use std::io::ErrorKind::{IsADirectory, NotFound};
     match std::fs::read_to_string(path) {
@@ -134,7 +134,7 @@ fn write(path: &Path, shown: &str, text: &str) -> Result<(), String> {
         .map_err(|error| format!("cannot save {shown}: {}", io_reason(&error)))
 }
 
-/// Stores `entry` in `entries` and the dictionary document: replaced at `index`, or
+/// Stores `entry` in `entries` and the configuration document: replaced at `index`, or
 /// appended and selected (FR-23, FR-24, FR-56, FR-57).
 fn put<T: edit::Entry>(
     doc: &mut DocumentMut,
@@ -153,7 +153,7 @@ fn put<T: edit::Entry>(
     }
 }
 
-/// Removes the selected entry of `entries` from it and from the dictionary document, and
+/// Removes the selected entry of `entries` from it and from the configuration document, and
 /// keeps the selection in range (FR-25, FR-58).
 fn delete<T: edit::Entry>(doc: &mut DocumentMut, entries: &mut Vec<T>, selected: &mut usize) {
     if *selected < entries.len() {
@@ -177,21 +177,21 @@ fn motion(index: usize, len: usize, code: KeyCode) -> Option<usize> {
 }
 
 impl App {
-    /// Loads the configuration and the dictionary and returns the TUI in its start state:
-    /// Rules tab, first rule selected, no unsaved changes (spec `tui` FR-1, FR-4 to FR-6).
+    /// Loads the configuration and returns the TUI in its start state: Rules tab, first rule
+    /// selected, no unsaved changes (spec `tui` FR-1, FR-4, FR-6, FR-66).
     ///
     /// - `config`: the `--config` value; `None` means `md-lint.toml` (FR-4).
-    /// - `dir`: the current directory. Every relative path (configuration, dictionary, lint
-    ///   targets, `todo.md`) is resolved against it, but shown and written to the screen
+    /// - `dir`: the current directory. Every relative path (configuration, lint targets,
+    ///   `todo.md`) is resolved against it, but shown and written to the screen
     ///   without it, exactly as on the command line.
     /// - `targets`: the PATH arguments; an empty list means `.` (FR-1).
     ///
-    /// A configuration or dictionary file that does not exist is not an error: the TUI
-    /// starts with defaults or an empty dictionary (FR-4, FR-5).
+    /// A configuration file that does not exist is not an error: the TUI starts with
+    /// defaults and the preset terms (FR-4, FR-66).
     ///
     /// # Errors
-    /// Returns the text printed after `md-lint: ` on stderr when the configuration or the
-    /// dictionary is invalid (FR-6), e.g. `md-lint.toml: invalid config: unknown rule 'nope'`.
+    /// Returns the text printed after `md-lint: ` on stderr when the configuration is
+    /// invalid (FR-6), e.g. `md-lint.toml: invalid config: unknown rule 'nope'`.
     pub fn new(config: Option<&str>, dir: &Path, targets: Vec<String>) -> Result<App, String> {
         let mut app = App {
             dir: dir.to_path_buf(),
@@ -202,13 +202,14 @@ impl App {
         if app.targets.is_empty() {
             app.targets.push(".".to_string());
         }
+        app.created = !app.dir.join(&app.config_file).exists();
         app.load_config()?;
-        let named = app.config.rules.get("word-lint");
-        app.dictionary = match named.map(|rule| rule.string("dictionary")) {
-            Some("") | None => DEFAULT_DICTIONARY.to_string(),
-            Some(name) => name.to_string(),
+        app.terms = if app.created {
+            preset_terms()
+        } else {
+            app.config.terms.clone()
         };
-        app.load_dictionary()?;
+        app.acronyms = app.config.acronyms.clone();
         Ok(app)
     }
 
@@ -224,19 +225,6 @@ impl App {
         Ok(())
     }
 
-    /// Reads the dictionary file (FR-5). Errors name the file as a lint run does (FR-6).
-    fn load_dictionary(&mut self) -> Result<(), String> {
-        let name = &self.dictionary;
-        let text = read_or_empty(&self.dir.join(self.dictionary_shown()), name)?;
-        let invalid = |detail: String| format!("{name}: invalid dictionary: {detail}");
-        self.terms = parse_dictionary(&text).map_err(invalid)?;
-        self.acronyms = parse_acronyms(&text).map_err(invalid)?;
-        self.dictionary_doc = text
-            .parse()
-            .map_err(|error: toml_edit::TomlError| invalid(error.message().to_string()))?;
-        Ok(())
-    }
-
     /// The directory of the configuration file; empty when it is the current directory.
     fn config_dir(&self) -> &Path {
         Path::new(&self.config_file)
@@ -244,15 +232,9 @@ impl App {
             .unwrap_or(Path::new(""))
     }
 
-    /// The dictionary file as shown: next to the configuration file (FR-5, FR-22).
-    fn dictionary_shown(&self) -> String {
-        let path = self.config_dir().join(&self.dictionary);
-        path.to_string_lossy().into_owned()
-    }
-
     /// True while there are unsaved changes (FR-9).
     fn unsaved(&self) -> bool {
-        self.config_changed || self.dictionary_changed
+        self.config_changed
     }
 
     /// The rule selected in the Rules tab.
@@ -299,15 +281,19 @@ impl App {
                 self.control_key(key.code);
             }
             Modal::Delete => self.delete_prompt_key(key.code),
+            Modal::Presets => self.presets_prompt_key(key.code),
             Modal::Input(input) => self.modal = self.input_key(input, key.code),
             Modal::Command(text) => self.command_key(text, key.code),
-            // FR-52: `?`, `q` and `Esc` close the popup; every other key is ignored.
-            Modal::Help => {
-                if !matches!(key.code, KeyCode::Char('?' | 'q') | KeyCode::Esc) {
-                    self.modal = Modal::Help;
-                }
-            }
+            Modal::Help => self.help_key(key.code),
             Modal::None => self.normal_key(key.code),
+        }
+    }
+
+    /// A key while the `Keys` popup is open: `?`, `q` and `Esc` close it; every other key
+    /// is ignored (FR-52).
+    fn help_key(&mut self, code: KeyCode) {
+        if !matches!(code, KeyCode::Char('?' | 'q') | KeyCode::Esc) {
+            self.modal = Modal::Help;
         }
     }
 
@@ -408,20 +394,50 @@ impl App {
     fn delete_prompt_key(&mut self, code: KeyCode) {
         match code {
             KeyCode::Char('y') if self.acronym_focus => {
-                delete(
-                    &mut self.dictionary_doc,
-                    &mut self.acronyms,
-                    &mut self.acronym,
-                );
-                self.dictionary_changed = true;
+                delete(&mut self.doc, &mut self.acronyms, &mut self.acronym);
+                self.config_changed = true;
             }
             KeyCode::Char('y') => {
-                delete(&mut self.dictionary_doc, &mut self.terms, &mut self.term);
-                self.dictionary_changed = true;
+                delete(&mut self.doc, &mut self.terms, &mut self.term);
+                self.config_changed = true;
             }
             KeyCode::Char('n') | KeyCode::Esc => {}
             _ => self.modal = Modal::Delete,
         }
+    }
+
+    /// A key while the prompt of FR-67 is open.
+    fn presets_prompt_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Char('y') => self.add_presets(),
+            KeyCode::Char('n') | KeyCode::Esc => {}
+            _ => self.modal = Modal::Presets,
+        }
+    }
+
+    /// Appends, in preset order, every preset term none of whose strings is in the
+    /// dictionary yet, and keeps the selection (FR-68, FR-69).
+    fn add_presets(&mut self) {
+        let strings = |term: &Term| {
+            std::iter::once(&term.preferred)
+                .chain(&term.variants)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let present: HashSet<String> = self.terms.iter().flat_map(strings).collect();
+        let added: Vec<Term> = preset_terms()
+            .into_iter()
+            .filter(|term| strings(term).iter().all(|string| !present.contains(string)))
+            .collect();
+        self.status = format!("added {} preset terms", added.len());
+        if added.is_empty() {
+            return;
+        }
+        for term in added {
+            edit::put_entry(&mut self.doc, &self.terms, None, &term);
+            self.terms.push(term);
+        }
+        self.config_changed = true;
     }
 
     /// A key while a text input is open; returns what is open afterwards. `Backspace`
@@ -528,14 +544,8 @@ impl App {
             preferred: strings.remove(0),
             variants: strings,
         };
-        put(
-            &mut self.dictionary_doc,
-            &mut self.terms,
-            &mut self.term,
-            index,
-            term,
-        );
-        self.dictionary_changed = true;
+        put(&mut self.doc, &mut self.terms, &mut self.term, index, term);
+        self.config_changed = true;
         Ok(())
     }
 
@@ -576,13 +586,13 @@ impl App {
             expansion: expansion.to_string(),
         };
         put(
-            &mut self.dictionary_doc,
+            &mut self.doc,
             &mut self.acronyms,
             &mut self.acronym,
             index,
             acronym,
         );
-        self.dictionary_changed = true;
+        self.config_changed = true;
         Ok(())
     }
 
@@ -669,9 +679,11 @@ impl App {
         }
     }
 
-    /// A key in the Dictionary tab: box focus (FR-55), then the focused box.
+    /// A key in the Dictionary tab: box focus (FR-55) and presets (FR-67), then the
+    /// focused box.
     fn dictionary_key(&mut self, code: KeyCode) {
         match code {
+            KeyCode::Char('p') => self.modal = Modal::Presets,
             KeyCode::Char('h') | KeyCode::Left => self.acronym_focus = false,
             KeyCode::Char('l') | KeyCode::Right => self.acronym_focus = true,
             _ if self.acronym_focus => self.acronyms_key(code),
@@ -728,21 +740,14 @@ impl App {
         }
     }
 
-    /// Starts a lint run on the targets with the edited configuration and dictionary,
-    /// saved or not (FR-28). A run already in flight is dropped.
+    /// Starts a lint run on the targets with the edited configuration, saved or not
+    /// (FR-28). A run already in flight is dropped.
     fn run_lint(&mut self) {
         let mut config = self.config.clone();
         config.dir = self.dir.join(self.config_dir());
-        if let Some(rule) = config.rules.get_mut("word-lint") {
-            // The edited dictionary replaces the file that `prepare` would read.
-            rule.values.remove("dictionary");
-            rule.set_data(self.terms.clone());
-        }
-        if let Some(rule) = config.rules.get_mut("acronym-definition") {
-            // The same for the acronyms (acronym-definition FR-6): `prepare` loads nothing
-            // without word-lint's `dictionary` and keeps this data.
-            rule.set_data(self.acronyms.clone());
-        }
+        // The preset terms of a created file are not in `doc` yet (FR-66).
+        config.terms = self.terms.clone();
+        config.acronyms = self.acronyms.clone();
         let mut settings = Settings {
             config,
             only: Vec::new(),
@@ -773,36 +778,22 @@ impl App {
         };
     }
 
-    /// Saves the configuration and, when it changed, the dictionary (FR-32 to FR-35).
-    /// Returns whether everything was written; the status line says what happened.
+    /// Saves the configuration (FR-32 to FR-35, FR-60, FR-66). Returns whether it was
+    /// written; the status line says what happened.
     fn save(&mut self) -> bool {
         let mut doc = self.doc.clone();
-        let named = edit::is_set(&doc, "word-lint", "dictionary");
-        if self.dictionary_changed && !named {
-            // FR-33: name the dictionary file that was used because the option was unset.
-            let name = self.dictionary.as_str().into();
-            edit::set_key(&mut doc, "word-lint", "dictionary", Some(name));
+        if self.created {
+            edit::order_created(&mut doc, &self.terms);
         }
-        let mut saved = self.config_file.clone();
-        let text = doc.to_string();
-        if let Err(message) = write(&self.dir.join(&saved), &saved, &text) {
+        let file = &self.config_file;
+        if let Err(message) = write(&self.dir.join(file), file, &doc.to_string()) {
             self.status = message;
             return false;
         }
+        self.status = format!("saved {file}");
         self.doc = doc;
         self.refresh();
         self.config_changed = false;
-        if self.dictionary_changed {
-            let shown = self.dictionary_shown();
-            let text = self.dictionary_doc.to_string();
-            if let Err(message) = write(&self.dir.join(&shown), &shown, &text) {
-                self.status = message;
-                return false;
-            }
-            self.dictionary_changed = false;
-            saved = format!("{saved}, {shown}");
-        }
-        self.status = format!("saved {saved}");
         true
     }
 
@@ -872,6 +863,7 @@ mod tests {
     const A_BAD: &str = "# A\n### B\n";
     const A_FINDING: &str = "a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]";
     const DICT_A: &str = "[[terms]]\npreferred = \"A\"\nvariants = [\"a\"]\n";
+    const DICT_TITLE: &str = "Dictionary: md-lint.toml";
 
     /// A temporary directory unique to one test; removed on drop.
     struct Tmp(PathBuf);
@@ -898,6 +890,18 @@ mod tests {
         fn app(&self, targets: &[&str]) -> App {
             let targets = targets.iter().map(|target| target.to_string()).collect();
             App::new(None, &self.0, targets).unwrap()
+        }
+
+        /// The TUI started on an empty `md-lint.toml`, so it has no preset terms (FR-66).
+        fn empty_app(&self, targets: &[&str]) -> App {
+            self.write("md-lint.toml", "");
+            self.app(targets)
+        }
+
+        /// `file` read as a configuration; panics when it is missing or invalid.
+        fn config(&self, file: &str) -> Config {
+            let text = self.read(file).unwrap_or_else(|| panic!("no {file}"));
+            Config::parse(&text).unwrap_or_else(|e| panic!("{file} is invalid: {e}\n{text}"))
         }
     }
 
@@ -1051,29 +1055,35 @@ mod tests {
     }
 
     #[test]
-    fn fr_6_invalid_dictionary_is_an_error() {
+    fn fr_6_invalid_terms_are_an_error() {
         let tmp = Tmp::new("fr_6_dict");
         tmp.write(
-            "md-lint.dict.toml",
+            "md-lint.toml",
             "[[terms]]\npreferred = \"A\"\nvariants = [\"A\"]\n",
         );
         let error = App::new(None, &tmp.0, Vec::new()).err();
         assert_eq!(
             error.as_deref(),
-            Some("md-lint.dict.toml: invalid dictionary: duplicate term 'A'")
+            Some("md-lint.toml: invalid config: duplicate term 'A'")
         );
     }
 
     #[test]
-    fn fr_4_config_option_names_the_file_created_on_save() {
+    fn fr_4_fr_66_config_option_names_the_file_created_on_save() {
         let tmp = Tmp::new("fr_4_config");
         std::fs::create_dir(tmp.0.join("conf")).unwrap();
         let mut app = App::new(Some("conf/x.toml"), &tmp.0, Vec::new()).unwrap();
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
+        let saved = tmp.read("conf/x.toml").unwrap_or_default();
+        // FR-60: in a file the TUI creates, the rule tables come before the `[[terms]]`.
+        assert!(
+            saved.starts_with("[rules.acronym-definition]\nenabled = false\n"),
+            "{saved}"
+        );
         assert_eq!(
-            tmp.read("conf/x.toml").as_deref(),
-            Some("[rules.acronym-definition]\nenabled = false\n")
+            tmp.config("conf/x.toml").terms,
+            crate::config::preset_terms()
         );
         assert!(
             status(&app).contains("saved conf/x.toml"),
@@ -1081,38 +1091,6 @@ mod tests {
             status(&app)
         );
         assert_eq!(tmp.read("md-lint.toml"), None);
-    }
-
-    #[test]
-    fn fr_5_fr_32_dictionary_option_names_the_dictionary_file() {
-        let tmp = Tmp::new("fr_5_option");
-        let config = "[rules.word-lint]\ndictionary = \"d.toml\"\n";
-        tmp.write("md-lint.toml", config).write("d.toml", DICT_A);
-        let mut app = tmp.app(&[]);
-        ch(&mut app, '2');
-        assert_shows(&app, "Dictionary: d.toml");
-        assert_shows(&app, "A <- a");
-        ch(&mut app, 'a');
-        type_text(&mut app, "B");
-        press(&mut app, KeyCode::Enter);
-        type_text(&mut app, "b");
-        press(&mut app, KeyCode::Enter);
-        ctrl(&mut app, 's');
-        assert!(
-            status(&app).contains("saved md-lint.toml, d.toml"),
-            "{}",
-            status(&app)
-        );
-        assert_eq!(tmp.read("md-lint.toml").as_deref(), Some(config));
-        let dictionary = format!("{DICT_A}\n[[terms]]\npreferred = \"B\"\nvariants = [\"b\"]\n");
-        let saved = tmp.read("d.toml").unwrap();
-        // The blank line between `[[terms]]` tables is not specified: compare the terms.
-        assert_eq!(
-            rules::word_lint::parse_dictionary(&saved),
-            rules::word_lint::parse_dictionary(&dictionary)
-        );
-        assert!(saved.starts_with(DICT_A), "{saved}");
-        assert_eq!(tmp.read("md-lint.dict.toml"), None);
     }
 
     // --- Layout and global keys (FR-9 to FR-14) ---
@@ -1146,19 +1124,19 @@ mod tests {
     #[test]
     fn ac_22_fr_11_fr_12_fr_13_tab_keys_esc_and_ctrl_c() {
         let tmp = Tmp::new("ac_22");
-        let mut app = tmp.app(&[]);
+        let mut app = tmp.empty_app(&[]);
         ch(&mut app, '2');
-        assert_shows(&app, "Dictionary: md-lint.dict.toml");
+        assert_shows(&app, DICT_TITLE);
         press(&mut app, KeyCode::Tab);
         assert_shows(&app, "Targets: .");
         // Shift+Tab as crossterm reports it.
         app.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
-        assert_shows(&app, "Dictionary: md-lint.dict.toml");
+        assert_shows(&app, DICT_TITLE);
         ch(&mut app, 'a');
         ch(&mut app, '1');
         assert!(app.input_open());
         press(&mut app, KeyCode::Esc);
-        assert_shows(&app, "Dictionary: md-lint.dict.toml");
+        assert_shows(&app, DICT_TITLE);
         assert_shows(&app, "No terms.");
         assert!(!app.input_open());
         assert!(!shows(&app, "Preferred: "));
@@ -1204,7 +1182,7 @@ mod tests {
     #[test]
     fn fr_14_y_saves_and_quits() {
         let tmp = Tmp::new("fr_14_y");
-        let mut app = tmp.app(&[]);
+        let mut app = tmp.empty_app(&[]);
         press(&mut app, KeyCode::Char(' '));
         ch(&mut app, 'q');
         ch(&mut app, 'y');
@@ -1277,9 +1255,9 @@ mod tests {
     }
 
     #[test]
-    fn ac_7_fr_16_fr_32_fr_4_save_creates_the_config() {
+    fn ac_7_fr_16_fr_32_save_writes_the_config() {
         let tmp = Tmp::new("ac_7");
-        let mut app = tmp.app(&[]);
+        let mut app = tmp.empty_app(&[]);
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         assert_eq!(
@@ -1292,13 +1270,12 @@ mod tests {
             status(&app)
         );
         assert!(!unsaved(&app), "{}", tab_bar(&app));
-        assert_eq!(tmp.read("md-lint.dict.toml"), None);
     }
 
     #[test]
     fn ac_8_fr_18_fr_19_fr_20_fr_32_edit_an_option() {
         let tmp = Tmp::new("ac_8");
-        let mut app = tmp.app(&[]);
+        let mut app = tmp.empty_app(&[]);
         select_rule(&mut app, "section-size");
         press(&mut app, KeyCode::Enter);
         assert_shows(&app, "max_tokens = 1000  (default)");
@@ -1448,11 +1425,11 @@ mod tests {
     // --- Dictionary tab (FR-22 to FR-26) ---
 
     #[test]
-    fn ac_12_fr_5_fr_22_fr_23_fr_32_fr_33_add_a_term_and_save() {
+    fn ac_12_fr_22_fr_23_fr_32_add_a_term_and_save() {
         let tmp = Tmp::new("ac_12");
-        let mut app = tmp.app(&[]);
+        let mut app = tmp.empty_app(&[]);
         ch(&mut app, '2');
-        assert_shows(&app, "Dictionary: md-lint.dict.toml");
+        assert_shows(&app, DICT_TITLE);
         assert_shows(&app, "No terms.");
         ch(&mut app, 'a');
         assert_shows(&app, "Preferred: ");
@@ -1465,25 +1442,20 @@ mod tests {
         assert!(!shows(&app, "No terms."));
         ctrl(&mut app, 's');
         assert_eq!(
-            tmp.read("md-lint.dict.toml").as_deref(),
+            tmp.read("md-lint.toml").as_deref(),
             Some("[[terms]]\npreferred = \"サーバー\"\nvariants = [\"サーバ\", \"server\"]\n")
         );
-        assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
-            Some("[rules.word-lint]\ndictionary = \"md-lint.dict.toml\"\n")
-        );
+        assert_eq!(tmp.read("md-lint.dict.toml"), None);
         let status = status(&app);
-        assert!(
-            status.contains("saved md-lint.toml, md-lint.dict.toml"),
-            "{status}"
-        );
+        assert!(status.contains("saved md-lint.toml"), "{status}");
+        assert!(!status.contains(','), "{status}");
         assert!(!unsaved(&app), "{}", tab_bar(&app));
     }
 
     #[test]
     fn ac_13_fr_26_duplicate_term_is_refused() {
         let tmp = Tmp::new("ac_13");
-        let mut app = tmp.app(&[]);
+        let mut app = tmp.empty_app(&[]);
         ch(&mut app, '2');
         add_server_term(&mut app);
         ctrl(&mut app, 's');
@@ -1519,7 +1491,7 @@ mod tests {
     #[test]
     fn fr_26_duplicate_variant_is_refused() {
         let tmp = Tmp::new("fr_26_variant");
-        tmp.write("md-lint.dict.toml", DICT_A);
+        tmp.write("md-lint.toml", DICT_A);
         let mut app = tmp.app(&[]);
         ch(&mut app, '2');
         ch(&mut app, 'a');
@@ -1539,7 +1511,7 @@ mod tests {
     #[test]
     fn fr_23_variants_are_split_trimmed_and_empty_parts_dropped() {
         let tmp = Tmp::new("fr_23");
-        let mut app = tmp.app(&[]);
+        let mut app = tmp.empty_app(&[]);
         ch(&mut app, '2');
         ch(&mut app, 'a');
         type_text(&mut app, "X");
@@ -1553,7 +1525,7 @@ mod tests {
     #[test]
     fn ac_14_fr_24_fr_25_edit_and_delete_a_term() {
         let tmp = Tmp::new("ac_14");
-        tmp.write("md-lint.dict.toml", DICT_A);
+        tmp.write("md-lint.toml", DICT_A);
         let mut app = tmp.app(&[]);
         ch(&mut app, '2');
         assert_shows(&app, "A <- a");
@@ -1572,7 +1544,7 @@ mod tests {
     #[test]
     fn fr_25_n_and_esc_keep_the_term() {
         let tmp = Tmp::new("fr_25");
-        tmp.write("md-lint.dict.toml", DICT_A);
+        tmp.write("md-lint.toml", DICT_A);
         let mut app = tmp.app(&[]);
         ch(&mut app, '2');
         for key in [KeyCode::Char('n'), KeyCode::Esc] {
@@ -1614,7 +1586,7 @@ mod tests {
         ch(&mut app, '3');
         ch(&mut app, 'r');
         ch(&mut app, '2');
-        assert_shows(&app, "Dictionary: md-lint.dict.toml");
+        assert_shows(&app, DICT_TITLE);
         ch(&mut app, '3');
         finish_run(&mut app);
         assert_shows(&app, A_FINDING);
@@ -1640,7 +1612,7 @@ mod tests {
     async fn fr_28_run_uses_the_unsaved_dictionary() {
         let tmp = Tmp::new("fr_28_dict");
         tmp.write("a.md", "# A\n\nサーバ\n");
-        let mut app = tmp.app(&["a.md"]);
+        let mut app = tmp.empty_app(&["a.md"]);
         ch(&mut app, '2');
         add_server_term(&mut app);
         ch(&mut app, '3');
@@ -1650,19 +1622,14 @@ mod tests {
             &app,
             "a.md:3:1: warning: 'サーバ' should be 'サーバー' [word-lint]",
         );
-        assert_eq!(tmp.read("md-lint.dict.toml"), None);
+        assert_eq!(tmp.read("md-lint.toml").as_deref(), Some(""));
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn fr_28_run_uses_the_unsaved_acronyms() {
         let tmp = Tmp::new("fr_28_acronyms");
         tmp.write("a.md", "# A\n\nRAGを使う。\n");
-        tmp.write(
-            "md-lint.toml",
-            "[rules.word-lint]\ndictionary = \"d.toml\"\n",
-        );
-        tmp.write("d.toml", "");
-        let mut app = tmp.app(&["a.md"]);
+        let mut app = tmp.empty_app(&["a.md"]);
         let finding = "a.md:3:1: warning: acronym 'RAG' is not defined at first use";
         ch(&mut app, '3');
         ch(&mut app, 'r');
@@ -1676,7 +1643,7 @@ mod tests {
         finish_run(&mut app);
         assert_shows(&app, "in 1 files");
         assert!(!shows(&app, finding));
-        assert_eq!(tmp.read("d.toml").as_deref(), Some(""));
+        assert_eq!(tmp.read("md-lint.toml").as_deref(), Some(""));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1758,20 +1725,19 @@ mod tests {
     }
 
     #[test]
-    fn fr_32_save_without_dictionary_change_leaves_the_dictionary_file_alone() {
+    fn fr_32_save_keeps_the_terms_of_the_config() {
         let tmp = Tmp::new("fr_32");
-        tmp.write("md-lint.dict.toml", DICT_A);
+        tmp.write("md-lint.toml", DICT_A);
         let mut app = tmp.app(&[]);
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         let status = status(&app);
         assert!(status.contains("saved md-lint.toml"), "{status}");
-        assert!(!status.contains("md-lint.dict.toml"), "{status}");
-        assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
-            Some("[rules.acronym-definition]\nenabled = false\n")
-        );
-        assert_eq!(tmp.read("md-lint.dict.toml").as_deref(), Some(DICT_A));
+        assert!(!status.contains(','), "{status}");
+        let config = tmp.config("md-lint.toml");
+        assert!(!config.rules["acronym-definition"].enabled);
+        assert_eq!(config.terms, Config::parse(DICT_A).unwrap().terms);
+        assert_eq!(tmp.read("md-lint.dict.toml"), None);
     }
 
     // --- Vim keys, commands and look (FR-36 to FR-53) ---
@@ -1931,7 +1897,7 @@ mod tests {
     #[test]
     fn ac_25_fr_41_fr_42_w_saves_and_q_quits() {
         let tmp = Tmp::new("ac_25");
-        let mut app = tmp.app(&[]);
+        let mut app = tmp.empty_app(&[]);
         press(&mut app, KeyCode::Char(' '));
         ch(&mut app, ':');
         type_text(&mut app, "w");
@@ -1982,7 +1948,7 @@ mod tests {
     #[test]
     fn ac_27_fr_42_wq_saves_and_quits() {
         let tmp = Tmp::new("ac_27");
-        let mut app = tmp.app(&[]);
+        let mut app = tmp.empty_app(&[]);
         press(&mut app, KeyCode::Char(' '));
         command(&mut app, "wq");
         assert!(!app.is_running());
@@ -2007,7 +1973,7 @@ mod tests {
     #[test]
     fn fr_42_x_saves_and_quits() {
         let tmp = Tmp::new("fr_42_x");
-        let mut app = tmp.app(&[]);
+        let mut app = tmp.empty_app(&[]);
         press(&mut app, KeyCode::Char(' '));
         command(&mut app, "x");
         assert!(!app.is_running());
@@ -2046,7 +2012,7 @@ mod tests {
         ch(&mut app, '2');
         hint(
             &app,
-            "j/k move  h/l box  a add  e edit  d delete  ? help  q quit",
+            "j/k move  h/l box  a add  e edit  d delete  p presets  ? help  q quit",
         );
         ch(&mut app, '3');
         hint(&app, "j/k scroll  r run  t todo.md  ? help  q quit");
@@ -2210,19 +2176,16 @@ mod tests {
         assert!(status.contains(text), "status {status:?} lacks {text:?}");
     }
 
-    /// AC-34: from a fresh start, opens the acronyms box, adds `RAG` and saves.
+    /// AC-34: from an empty `md-lint.toml`, opens the acronyms box, adds `RAG` and saves.
     fn ac_34_steps(tmp: &Tmp) -> App {
-        let mut app = tmp.app(&[]);
+        let mut app = tmp.empty_app(&[]);
         ch(&mut app, '2');
         assert_shows(&app, "Acronyms");
         assert_shows(&app, "No acronyms.");
         assert_shows(&app, "No terms.");
         ch(&mut app, 'l');
         assert_eq!(border_fg(&app, "Acronyms"), Color::Cyan);
-        assert_ne!(
-            border_fg(&app, "Dictionary: md-lint.dict.toml"),
-            Color::Cyan
-        );
+        assert_ne!(border_fg(&app, DICT_TITLE), Color::Cyan);
         add_acronym(&mut app, "RAG", "Retrieval-Augmented Generation");
         assert_shows(&app, "RAG  Retrieval-Augmented Generation");
         assert!(!shows(&app, "No acronyms."));
@@ -2231,18 +2194,16 @@ mod tests {
     }
 
     #[test]
-    fn ac_34_fr_54_fr_55_fr_56_fr_60_fr_33_add_an_acronym_and_save() {
+    fn ac_34_fr_54_fr_55_fr_56_fr_60_add_an_acronym_and_save() {
         let tmp = Tmp::new("ac_34");
         let app = ac_34_steps(&tmp);
         assert_eq!(
-            tmp.read("md-lint.dict.toml").as_deref(),
+            tmp.read("md-lint.toml").as_deref(),
             Some("[[acronyms]]\nname = \"RAG\"\nexpansion = \"Retrieval-Augmented Generation\"\n")
         );
-        assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
-            Some("[rules.word-lint]\ndictionary = \"md-lint.dict.toml\"\n")
-        );
-        assert_status(&app, "saved md-lint.toml, md-lint.dict.toml");
+        assert_eq!(tmp.read("md-lint.dict.toml"), None);
+        assert_status(&app, "saved md-lint.toml");
+        assert!(!status(&app).contains(','), "{}", status(&app));
         assert!(!unsaved(&app), "{}", tab_bar(&app));
     }
 
@@ -2275,7 +2236,7 @@ mod tests {
     #[test]
     fn ac_36_fr_55_fr_57_fr_58_edit_and_delete_an_acronym() {
         let tmp = Tmp::new("ac_36");
-        tmp.write("md-lint.dict.toml", DICT_TERM_AND_RAG);
+        tmp.write("md-lint.toml", DICT_TERM_AND_RAG);
         let mut app = tmp.app(&[]);
         ch(&mut app, '2');
         ch(&mut app, 'l');
@@ -2300,20 +2261,14 @@ mod tests {
     #[test]
     fn fr_55_terms_box_is_focused_first_and_arrows_switch_boxes() {
         let tmp = Tmp::new("fr_55");
-        let mut app = tmp.app(&[]);
+        let mut app = tmp.empty_app(&[]);
         ch(&mut app, '2');
-        assert_eq!(
-            border_fg(&app, "Dictionary: md-lint.dict.toml"),
-            Color::Cyan
-        );
+        assert_eq!(border_fg(&app, DICT_TITLE), Color::Cyan);
         assert_ne!(border_fg(&app, "Acronyms"), Color::Cyan);
         press(&mut app, KeyCode::Right);
         assert_eq!(border_fg(&app, "Acronyms"), Color::Cyan);
         press(&mut app, KeyCode::Left);
-        assert_eq!(
-            border_fg(&app, "Dictionary: md-lint.dict.toml"),
-            Color::Cyan
-        );
+        assert_eq!(border_fg(&app, DICT_TITLE), Color::Cyan);
         // `a` in the terms box still adds a term (FR-23).
         ch(&mut app, 'a');
         assert_shows(&app, "Preferred: ");
@@ -2323,7 +2278,7 @@ mod tests {
     fn fr_55_fr_36_up_down_and_j_k_select_an_acronym() {
         let tmp = Tmp::new("fr_55_select");
         tmp.write(
-            "md-lint.dict.toml",
+            "md-lint.toml",
             "[[acronyms]]\nname = \"RAG\"\nexpansion = \"x\"\n\n[[acronyms]]\nname = \"AST\"\nexpansion = \"y\"\n",
         );
         let mut app = tmp.app(&[]);
@@ -2342,7 +2297,7 @@ mod tests {
     #[test]
     fn fr_56_acronym_and_expansion_are_trimmed() {
         let tmp = Tmp::new("fr_56");
-        let mut app = tmp.app(&[]);
+        let mut app = tmp.empty_app(&[]);
         ch(&mut app, '2');
         ch(&mut app, 'l');
         add_acronym(&mut app, " AST ", "  abstract syntax tree ");
@@ -2350,7 +2305,7 @@ mod tests {
         assert_shows(&app, "AST  abstract syntax tree");
         ctrl(&mut app, 's');
         assert_eq!(
-            tmp.read("md-lint.dict.toml").as_deref(),
+            tmp.read("md-lint.toml").as_deref(),
             Some("[[acronyms]]\nname = \"AST\"\nexpansion = \"abstract syntax tree\"\n")
         );
     }
@@ -2358,7 +2313,7 @@ mod tests {
     #[test]
     fn fr_57_editing_an_acronym_may_keep_its_name() {
         let tmp = Tmp::new("fr_57");
-        tmp.write("md-lint.dict.toml", DICT_TERM_AND_RAG);
+        tmp.write("md-lint.toml", DICT_TERM_AND_RAG);
         let mut app = tmp.app(&[]);
         ch(&mut app, '2');
         ch(&mut app, 'l');
@@ -2375,7 +2330,7 @@ mod tests {
     #[test]
     fn fr_58_n_and_esc_keep_the_acronym() {
         let tmp = Tmp::new("fr_58");
-        tmp.write("md-lint.dict.toml", DICT_TERM_AND_RAG);
+        tmp.write("md-lint.toml", DICT_TERM_AND_RAG);
         let mut app = tmp.app(&[]);
         ch(&mut app, '2');
         ch(&mut app, 'l');
@@ -2392,7 +2347,7 @@ mod tests {
     #[test]
     fn fr_60_acronyms_are_saved_after_the_terms() {
         let tmp = Tmp::new("fr_60");
-        tmp.write("md-lint.dict.toml", DICT_A);
+        tmp.write("md-lint.toml", DICT_A);
         let mut app = tmp.app(&[]);
         ch(&mut app, '2');
         ch(&mut app, 'l');
@@ -2404,7 +2359,7 @@ mod tests {
         type_text(&mut app, "b");
         press(&mut app, KeyCode::Enter);
         ctrl(&mut app, 's');
-        let saved = tmp.read("md-lint.dict.toml").unwrap();
+        let saved = tmp.read("md-lint.toml").unwrap();
         let last_term = saved
             .rfind("[[terms]]")
             .unwrap_or_else(|| panic!("{saved}"));
@@ -2413,34 +2368,35 @@ mod tests {
             .unwrap_or_else(|| panic!("{saved}"));
         assert!(last_term < first_acronym, "{saved}");
         assert!(saved.starts_with(DICT_A), "{saved}");
-        let terms = rules::word_lint::parse_dictionary(&saved).unwrap();
+        let config = tmp.config("md-lint.toml");
         assert_eq!(
-            terms
+            config
+                .terms
                 .iter()
                 .map(|t| t.preferred.as_str())
                 .collect::<Vec<_>>(),
             ["A", "B"]
         );
         assert_eq!(
-            rules::word_lint::parse_acronyms(&saved),
-            Ok(vec![rules::word_lint::Acronym {
+            config.acronyms,
+            [Acronym {
                 name: "RAG".to_string(),
                 expansion: "x".to_string()
-            }])
+            }]
         );
     }
 
     #[test]
-    fn fr_6_invalid_acronym_dictionary_is_an_error() {
+    fn fr_6_invalid_acronym_is_an_error() {
         let tmp = Tmp::new("fr_6_acronym");
         tmp.write(
-            "md-lint.dict.toml",
+            "md-lint.toml",
             "[[acronyms]]\nname = \"RAG\"\nexpansion = \"\"\n",
         );
         let error = App::new(None, &tmp.0, Vec::new()).err();
         assert_eq!(
             error.as_deref(),
-            Some("md-lint.dict.toml: invalid dictionary: empty expansion for 'RAG'")
+            Some("md-lint.toml: invalid config: empty expansion for 'RAG'")
         );
     }
 
@@ -2451,6 +2407,7 @@ mod tests {
         ch(&mut app, '?');
         assert_shows(&app, "h/l              leave/enter pane");
         assert_shows(&app, "a/e/d            add/edit/delete entry");
+        assert_shows(&app, "p                add preset terms");
     }
 
     // --- Help box (FR-61 to FR-65) ---
@@ -2556,9 +2513,8 @@ mod tests {
     #[test]
     fn fr_61_help_text_wraps_at_word_boundaries() {
         let tmp = Tmp::new("fr_61_wrap");
-        let mut app = tmp.app(&[]);
-        select_rule(&mut app, "word-lint");
-        ch(&mut app, 'l');
+        // The first rule, acronym-definition, has the longest rule description (FR-64).
+        let app = tmp.app(&[]);
         let lines = help_lines(&app);
         assert!(lines.len() > 3, "{lines:?}");
         assert!(
@@ -2567,9 +2523,8 @@ mod tests {
         );
         assert_eq!(
             lines.join(" "),
-            "Dictionary file, relative to the configuration file. When empty, word-lint \
-             reports nothing. Type: string  Default: \"\" Example: dictionary = \
-             \"md-lint.dict.toml\""
+            "Acronyms such as RAG must be spelled out at first use. Known acronyms come \
+             from a built-in list and the [[acronyms]] of the configuration."
         );
     }
 
@@ -2613,5 +2568,98 @@ mod tests {
         ch(&mut app, 'j');
         assert_shows(&app, "Type: float  Default: 0.9");
         assert_shows(&app, "Example: similarity = 0.8");
+    }
+
+    // --- Preset terms (FR-66 to FR-69) ---
+
+    /// Whether `term` holds `text` as its preferred term or a variant (FR-69).
+    fn holds(term: &Term, text: &str) -> bool {
+        term.preferred == text || term.variants.iter().any(|v| v == text)
+    }
+
+    #[test]
+    fn ac_42_fr_4_fr_66_fr_60_new_config_starts_with_the_preset_terms() {
+        let tmp = Tmp::new("ac_42");
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '2');
+        assert_shows(&app, "サーバー <- サーバ");
+        assert!(!unsaved(&app), "{}", tab_bar(&app));
+        ch(&mut app, '1');
+        press(&mut app, KeyCode::Char(' '));
+        ctrl(&mut app, 's');
+        let config = tmp.config("md-lint.toml");
+        assert_eq!(config.terms, crate::config::preset_terms());
+        assert!(!config.rules["acronym-definition"].enabled);
+        let saved = tmp.read("md-lint.toml").unwrap();
+        let line = |text: &str| saved.lines().position(|line| line == text);
+        let rule = line("[rules.acronym-definition]");
+        let terms = line("[[terms]]");
+        assert!(rule.is_some() && rule < terms, "{saved}");
+    }
+
+    #[test]
+    fn ac_43_fr_66_preset_terms_alone_are_not_unsaved_changes() {
+        let tmp = Tmp::new("ac_43");
+        let mut app = tmp.app(&[]);
+        ch(&mut app, 'q');
+        assert!(!app.is_running());
+        assert!(!shows(&app, QUIT_PROMPT));
+        assert!(!tmp.0.join("md-lint.toml").exists());
+    }
+
+    #[test]
+    fn ac_44_fr_67_fr_68_fr_69_p_adds_the_missing_preset_terms() {
+        let tmp = Tmp::new("ac_44");
+        tmp.write(
+            "md-lint.toml",
+            "[[terms]]\npreferred = \"サーバ\"\nvariants = [\"server\"]\n",
+        );
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '2');
+        ch(&mut app, 'p');
+        assert_shows(&app, "Confirm");
+        assert_shows(&app, "Add preset terms? (y/n)");
+        ch(&mut app, 'y');
+        let presets = crate::config::preset_terms();
+        let skipped = presets
+            .iter()
+            .filter(|term| holds(term, "サーバ") || holds(term, "server"))
+            .count();
+        let added = presets.len() - skipped;
+        assert_status(&app, &format!("added {added} preset terms"));
+        assert_shows(&app, "サーバ <- server");
+        assert!(!shows(&app, "サーバー <- サーバ"));
+        assert!(unsaved(&app), "{}", tab_bar(&app));
+        ctrl(&mut app, 's');
+        let config = tmp.config("md-lint.toml");
+        assert_eq!(config.terms[0].preferred, "サーバ");
+        assert_eq!(config.terms.len(), 1 + added);
+    }
+
+    #[test]
+    fn ac_45_fr_67_n_and_esc_close_the_preset_prompt() {
+        let tmp = Tmp::new("ac_45");
+        let mut app = tmp.empty_app(&[]);
+        ch(&mut app, '2');
+        for key in [KeyCode::Char('n'), KeyCode::Esc] {
+            ch(&mut app, 'p');
+            assert_shows(&app, "Add preset terms? (y/n)");
+            press(&mut app, key);
+            assert!(!shows(&app, "Add preset terms? (y/n)"));
+            assert_shows(&app, "No terms.");
+            assert!(!unsaved(&app), "{}", tab_bar(&app));
+        }
+    }
+
+    #[test]
+    fn ac_46_fr_68_adding_the_presets_twice_adds_nothing_the_second_time() {
+        let tmp = Tmp::new("ac_46");
+        let mut app = tmp.empty_app(&[]);
+        ch(&mut app, '2');
+        ch(&mut app, 'p');
+        ch(&mut app, 'y');
+        ch(&mut app, 'p');
+        ch(&mut app, 'y');
+        assert_status(&app, "added 0 preset terms");
     }
 }
