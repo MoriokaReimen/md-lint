@@ -45,6 +45,7 @@ Each `PATH` is a file or a directory. A file named on the command line is linted
 | `--todo-file <FILE>` | Write the task list to `FILE` instead of `todo.md`. Implies `--todo`. |
 | `--list-rules` | Print every rule ID and exit. Rules disabled in the configuration are marked `(disabled)`. |
 | `--tui` | Open the terminal user interface. |
+| `--init` | Write the default configuration to `md-lint.toml` (or the `--config` file) and exit. Never overwrites an existing file. |
 | `-h`, `--help` | Print help. |
 | `-V`, `--version` | Print the version. |
 
@@ -119,7 +120,7 @@ The full requirements of each rule, including its options and defaults, are in [
 
 ## Configuration
 
-md-lint reads `md-lint.toml` from the current directory, or the file given with `--config`. Without a configuration file, every rule uses its defaults.
+md-lint reads `md-lint.toml` from the current directory, or the file given with `--config`. Without a configuration file, every rule uses its defaults. Run `md-lint --init` to write a commented `md-lint.toml` that lists every rule with its default options; it exits with code 2 if the file already exists.
 
 Each rule is configured in a `[rules.<rule-id>]` table. Every rule accepts these keys:
 
