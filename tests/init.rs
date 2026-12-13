@@ -144,6 +144,8 @@ fn ac_13_list_rules_creates_nothing() {
     assert_eq!(sandbox.read(".md-lint.toml"), None);
 }
 
+// Unix-only: the test makes the directory read-only through Unix permission bits.
+#[cfg(unix)]
 #[test]
 fn ac_14_lint_run_reports_unwritable_config() {
     use std::os::unix::fs::PermissionsExt;
