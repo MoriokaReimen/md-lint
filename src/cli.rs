@@ -23,9 +23,6 @@ const USAGE: &str = "Usage: md-lint [OPTIONS] [PATH]...";
 /// The configuration file used when `--config` is not given (contract C-24).
 const DEFAULT_CONFIG: &str = ".md-lint.toml";
 
-/// The TODO file written by `--todo` when `--todo-file` is not given (spec `todo-output` FR-1).
-const DEFAULT_TODO: &str = "todo.md";
-
 /// The command line of md-lint (spec `cui` FR-1).
 #[derive(Debug, Parser)]
 #[command(name = "md-lint", version, about = None, long_about = None)]
@@ -38,11 +35,11 @@ pub struct Args {
     #[arg(long = "rule", value_name = "RULE-ID")]
     pub rules: Vec<String>,
 
-    /// Write the findings to todo.md as a task list
+    /// Write the findings to todo-<time>.md as a task list
     #[arg(long)]
     pub todo: bool,
 
-    /// Write the task list to FILE instead of todo.md
+    /// Write the task list to FILE instead of todo-<time>.md
     #[arg(long, value_name = "FILE")]
     pub todo_file: Option<String>,
 
@@ -139,7 +136,7 @@ fn create_missing_config(config_given: bool, outcome: &Outcome) -> Result<(), St
 /// # Errors
 /// Returns `<file>: <reason>` when the file cannot be written (FR-7).
 fn write_todo(todo: bool, todo_file: Option<String>, outcome: &Outcome) -> Result<(), String> {
-    let Some(file) = todo_file.or(todo.then(|| DEFAULT_TODO.to_string())) else {
+    let Some(file) = todo_file.or(todo.then(todo::default_file_name)) else {
         return Ok(());
     };
     std::fs::write(&file, todo::render(&outcome.findings))

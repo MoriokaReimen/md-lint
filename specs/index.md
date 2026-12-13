@@ -30,7 +30,7 @@ A feature spec overrides one of them only by saying so.
 * [Freshness and metadata consistency](freshness/requirement.md) - Report documents whose updated or last_reviewed date is too old or in the future, and body dates or versions newer than the frontmatter says.
 * [Heading and content alignment](heading-content-alignment/requirement.md) - Report headings with no content and top-level sections of long prose with no subheadings.
 * [Secret and sensitive patterns](secret-pattern/requirement.md) - Report strings that look like secrets (API keys, tokens and private keys) or personal data (home paths, email addresses, phone numbers and private IP addresses).
-* [TODO list output](todo-output/requirement.md) - Write all findings of a run to a Markdown task list (todo.md) grouped by file.
+* [TODO list output](todo-output/requirement.md) - Write all findings of a run to a Markdown task list (todo-<time>.md) grouped by file.
 * [Sentence length](sentence-lint/requirement.md) - Report sentences that are too long to read, counted in characters for Japanese and in words for English.
 * [CommonMark syntax](syntax-lint/requirement.md) - Parse Markdown strictly by CommonMark 0.31.2 and report constructs that CommonMark reads differently from what the writer most likely meant.
 * [Terminology consistency](word-lint/requirement.md) - Report words written in a variant spelling instead of the preferred term defined in the dictionary of the configuration file.

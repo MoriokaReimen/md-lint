@@ -1,9 +1,9 @@
 //! Integration tests for spec `tui`: the `--tui` checks that happen before the screen
 //! opens. Stdin and stdout are not terminals here, so the TUI itself never starts; its
-//! behaviour (AC-4 to AC-20, AC-22 to AC-40, AC-42 to AC-56, the TUI part of AC-59) is
-//! unit-tested in `src/tui/mod.rs` (FR-70 to FR-73 helpers in `src/tui/edit.rs`), AC-41
-//! in `src/tui/help.rs`. AC-21 is a manual check. AC-57, AC-58 (contract C-39, C-40) and
-//! the plain-run part of AC-59 (FR-83) drive the plain CLI run.
+//! behaviour (AC-4 to AC-20, AC-22 to AC-40, AC-42 to AC-56, the TUI part of AC-59, AC-60)
+//! is unit-tested in `src/tui/mod.rs` (FR-70 to FR-73 helpers in `src/tui/edit.rs`), AC-41
+//! in `src/tui/help.rs`. AC-21 is a manual check. AC-57, AC-58, AC-61, AC-62 (contract
+//! C-39 to C-41) and the plain-run part of AC-59 (FR-83) drive the plain CLI run.
 
 mod common;
 
@@ -34,6 +34,12 @@ fn ac_2_tui_cannot_be_combined_with_todo() {
         err("md-lint: --tui cannot be combined with --todo\n")
     );
     assert_eq!(sandbox.read("todo.md"), None);
+    let todo_files = std::fs::read_dir(sandbox.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("todo-"))
+        .count();
+    assert_eq!(todo_files, 0);
 }
 
 #[test]
@@ -131,10 +137,38 @@ fn ac_57_c_39_files_not_in_exclude_are_still_linted() {
 }
 
 #[test]
-fn c_39_entries_are_plain_strings_not_globs() {
+fn c_39_star_stays_in_one_segment_and_a_directory_entry_matches_no_file() {
     let sandbox = excluding("tui_c_39_glob", "exclude = [\"*.md\", \"docs\"]\n");
-    let both = format!("{}{}", a_bad_findings("a.md"), a_bad_findings("docs/b.md"));
-    assert_eq!(sandbox.run(&["a.md", "docs"]), out(&both, 1));
+    assert_eq!(
+        sandbox.run(&["a.md", "docs"]),
+        out(&a_bad_findings("docs/b.md"), 1)
+    );
+    assert_eq!(sandbox.run(&["."]), out(&a_bad_findings("./docs/b.md"), 1));
+}
+
+#[test]
+fn ac_61_c_39_exclude_entries_are_glob_patterns() {
+    let sandbox = excluding("tui_ac_61", "exclude = [\"*.md\", \"docs/**/c.md\"]\n");
+    sandbox.write("docs/sub/c.md", A_BAD);
+    assert_eq!(
+        sandbox.run(&["--rule", "heading-hierarchy", "."]),
+        out(
+            "./docs/b.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]\n",
+            1
+        )
+    );
+}
+
+#[test]
+fn ac_62_c_41_invalid_exclude_pattern_is_an_invalid_config() {
+    let sandbox = Sandbox::new("tui_ac_62");
+    sandbox
+        .write("a.md", A_BAD)
+        .write(".md-lint.toml", "exclude = [\"[a.md\"]\n");
+    assert_eq!(
+        sandbox.run(&["a.md"]),
+        err("md-lint: .md-lint.toml: invalid config: invalid pattern in 'exclude': '[a.md'\n")
+    );
 }
 
 #[test]

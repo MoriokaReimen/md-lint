@@ -69,7 +69,7 @@ Overrides contract C-5 (FR-83): in TUI mode directories whose name starts with `
 - FR-28: `r` runs lint on the targets with the configuration as currently edited, saved or not, following contract C-34 to C-38. While it runs the tab shows `Linting...` and keys keep working.
 - FR-29: After a run the tab lists one finding per line in contract C-13 format and C-17 order. The summary line `<e> errors, <w> warnings in <f> files` follows, where `<f>` is the number of files linted. A run without findings shows `No findings.` above the summary. `Up` and `Down` scroll the list.
 - FR-30: A runtime error of a run (contract C-22, C-23) is shown in the status line with the same text as on stderr.
-- FR-31: `t` writes the findings of the last run to `todo.md` in the current directory in the format of spec [todo-output](../todo-output/requirement.md) FR-3 and FR-4, and shows `wrote todo.md` in the status line. Before the first run it shows `no lint results yet`.
+- FR-31: `t` writes the findings of the last run to `todo-<time>.md` (spec [todo-output](../todo-output/requirement.md) FR-1) in the current directory in the format of spec todo-output FR-3 and FR-4, and shows `wrote todo-<time>.md` in the status line. Before the first run it shows `no lint results yet`.
 
 ### Saving
 - FR-32: Saving writes the configuration file, then shows `saved <file>` in the status line and clears the unsaved mark.
@@ -99,7 +99,7 @@ These keys work when no text input, prompt or popup is open, in addition to the 
   - Config tab, left pane: `j/k move  Space toggle  s severity  l/Enter options  ? help  q quit`
   - Config tab, right pane: `j/k move  i/Enter edit  x reset  h/Esc back  ? help`
   - Dictionary tab: `j/k move  h/l box  a add  e edit  d delete  p presets  ? help  q quit`
-  - Lint tab: `j/k scroll  r run  f files  t todo.md  ? help  q quit`
+  - Lint tab: `j/k scroll  r run  f files  t todo  ? help  q quit`
   - `Files` popup (FR-74): `j/k move  Space toggle  a all  Esc close`
   - A text input or prompt is open: `Enter apply  Esc cancel`
 - FR-47: In the rule list, `[x]` is green and `[ ]` is dark gray; the severity `error` is red and `warning` is yellow. The selected row of every list is drawn reversed.
@@ -121,7 +121,7 @@ These keys work when no text input, prompt or popup is open, in addition to the 
   p                add preset terms
   r                run lint
   f                select files
-  t                write todo.md
+  t                write TODO file
   :w :q :wq :q!    save/quit
   Ctrl+S/Ctrl+C    save/quit
   ?                this help
@@ -249,6 +249,7 @@ These keys work when no text input, prompt or popup is open, in addition to the 
 - FR-80: Entries of `exclude` that match no file of the list are kept unchanged.
 - FR-81: `r` (FR-28) lints only the files not excluded by the configuration as currently edited, so the summary line (FR-29) counts only those files.
 - FR-82: Saving writes `exclude` as a top-level array of strings. When saving adds the key, it goes before the first table and is preceded by the comment line `# Files that md-lint does not lint (paths as shown in the TUI).` When `exclude` becomes empty, the key is removed.
+- FR-84: In the `Files` popup, `Space` on a file that an `exclude` entry containing a glob character (contract C-39) matches leaves the configuration unchanged and shows `excluded by pattern '<entry>'` in the status line, naming the first such entry. `a` (FR-78) leaves such files unchanged and ignores them when it decides whether every file is checked.
 - FR-83: In TUI mode, the search of a directory target (contract C-5) also enters directories whose name starts with `.`, both for the `Files` popup (FR-74) and for `r` (FR-28). Directories named exactly `.git` are still skipped. Files whose name starts with `.` are still skipped. Outside TUI mode contract C-5 applies unchanged.
 
 In the acceptance criteria, `<config header>` stands for the text of FR-70 including the empty line. Written as a string, it is:
@@ -312,7 +313,7 @@ The TUI is tested with its state driven by key events and rendered to a `ratatui
   - Next, `Space`, `1` and `r` are sent and the run finishes.
   - Then no screen line contains `[heading-hierarchy]` and `.md-lint.toml` does not exist.
 - AC-17 (FR-30): When `md-lint --tui nope.md` starts and `1`, `r` are sent and the run finishes, then the status line shows `md-lint: nope.md: No such file or directory`.
-- AC-18 (FR-31): Given AC-15 after the run, when `t` is pressed, then `todo.md` exists with the content that `md-lint --todo a.md` would write, and the status line shows `wrote todo.md`. Before any run, `t` shows `no lint results yet`.
+- AC-18 (FR-31): Given AC-15 after the run, when `t` is pressed, then exactly one `todo-<time>.md` file exists with the content that `md-lint --todo a.md` would write, and the status line shows `wrote todo-<time>.md` with that file name. Before any run, `t` shows `no lint results yet`.
 
 ### Quitting, saving and global keys
 - AC-19 (FR-14, FR-9):
@@ -360,7 +361,7 @@ The TUI is tested with its state driven by key events and rendered to a `ratatui
 
 ### Look
 - AC-29 (FR-46):
-  - Given no `.md-lint.toml`, when the TUI starts, then the second-to-last screen line contains `j/k scroll  r run  f files  t todo.md  ? help  q quit`.
+  - Given no `.md-lint.toml`, when the TUI starts, then the second-to-last screen line contains `j/k scroll  r run  f files  t todo  ? help  q quit`.
   - After `3`, it contains `j/k move  Space toggle  s severity  l/Enter options  ? help  q quit`.
   - After `2`, it contains `j/k move  h/l box  a add  e edit  d delete  p presets  ? help  q quit`.
   - After `2` and `a`, it contains `Enter apply  Esc cancel`.
@@ -476,7 +477,7 @@ The TUI is tested with its state driven by key events and rendered to a `ratatui
 - AC-56 (FR-79, FR-46):
   - Given `a.md` and an empty `.md-lint.toml`, when `1` and `f` are sent, then the key-hint line is `j/k move  Space toggle  a all  Esc close`.
   - After `3`, the screen still shows `Files`.
-  - After `q`, no screen line contains `Files` and the Lint tab key-hint line is `j/k scroll  r run  f files  t todo.md  ? help  q quit`.
+  - After `q`, no screen line contains `Files` and the Lint tab key-hint line is `j/k scroll  r run  f files  t todo  ? help  q quit`.
 - AC-57 (FR-81, contract C-39):
   - Given `a.md` and `docs/b.md`, each `"# A\n### B\n"`, and `.md-lint.toml` = `"exclude = [\"./a.md\", \"docs/b.md\"]\n"`.
   - When `md-lint .` runs, then stdout is empty and exit code is 0.
@@ -487,6 +488,14 @@ The TUI is tested with its state driven by key events and rendered to a `ratatui
   - When `md-lint --tui` starts and `1`, `f` are sent, then the screen shows `[x] ./.docs/b.md` and `[x] ./a.md` and no line contains `.hidden.md` or `.git/c.md`.
   - After `Esc` and `r`, when the run finishes, the summary line is `2 errors, 2 warnings in 2 files`.
   - When `md-lint .` runs, stdout contains no line with `.docs/b.md`.
+- AC-60 (FR-84):
+  - Given `a.md` and `b.md` and `.md-lint.toml` = `"exclude = [\"*.md\"]\n"`.
+  - When `md-lint --tui` starts and `1`, `f` are sent, then the screen shows `[ ] ./a.md` and `[ ] ./b.md`.
+  - After `Space`, the status line shows `excluded by pattern '*.md'`, the screen still shows `[ ] ./a.md`, and after `Ctrl+S` the file `.md-lint.toml` is `"<config header>exclude = [\"*.md\"]\n"`, with `exclude` unchanged.
+- AC-61 (contract C-39):
+  - Given `a.md`, `docs/b.md` and `docs/sub/c.md`, each `"# A\n### B\n"`, and `.md-lint.toml` = `"exclude = [\"*.md\", \"docs/**/c.md\"]\n"`.
+  - When `md-lint --rule heading-hierarchy .` runs, then stdout is `./docs/b.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]` and exit code is 1.
+- AC-62 (contract C-41): Given `.md-lint.toml` = `"exclude = [\"[a.md\"]\n"` and `a.md`, when `md-lint a.md` runs, then stderr is `md-lint: .md-lint.toml: invalid config: invalid pattern in 'exclude': '[a.md'` and exit code is 2.
 
 ## Out of Scope
 - Mouse support and custom key bindings.
@@ -495,7 +504,7 @@ The TUI is tested with its state driven by key events and rendered to a `ratatui
 - Editing Markdown files or jumping from a finding to an editor.
 - Repairing an invalid configuration or dictionary inside the TUI.
 - Adding lint targets inside the TUI beyond the PATH arguments; only files under them can be checked or unchecked.
-- Glob patterns, directories or comments per entry in `exclude`.
+- Directories or comments per entry in `exclude`.
 - Filtering or sorting findings.
 - Help texts for the Dictionary or Lint tab, translated help texts, and inserting the example into the input.
 - Comments for each `[[terms]]` or `[[acronyms]]` entry, wrapping long comment lines, and updating a comment when a description changes.
