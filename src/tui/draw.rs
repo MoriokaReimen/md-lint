@@ -9,7 +9,7 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Bar, BarChart, Block, Clear, List, ListState, Paragraph, Wrap};
 
-use super::{App, Modal, QUIT_PROMPT, edit, help};
+use super::{App, FileRow, Modal, QUIT_PROMPT, edit, help};
 use crate::finding::{Finding, Severity};
 use crate::rules;
 use crate::runner::Outcome;
@@ -345,21 +345,22 @@ fn popup(app: &App, frame: &mut Frame, area: Rect) {
     );
 }
 
-/// The `Files` popup: every file of the targets, checked unless excluded, or `No files.`
-/// (FR-74, FR-76). At most 4 rows shorter than the screen; the list scrolls.
-fn files_popup(app: &App, frame: &mut Frame, area: Rect, files: &[String], selected: usize) {
-    let height = (files.len().max(1) as u16 + 2).min(area.height.saturating_sub(4));
+/// The `Files` popup: the tree of the files of the targets, each row checked unless
+/// excluded and indented by its depth, or `No files.` (FR-74, FR-76, FR-86). At most 4
+/// rows shorter than the screen; the list scrolls.
+fn files_popup(app: &App, frame: &mut Frame, area: Rect, rows: &[FileRow], selected: usize) {
+    let height = (rows.len().max(1) as u16 + 2).min(area.height.saturating_sub(4));
     let area = area.centered(Constraint::Length(60), Constraint::Length(height));
     frame.render_widget(Clear, area);
     let block = Block::bordered().title("Files");
-    let line = |path: &String| {
-        let mark = if app.config.excludes(path) {
-            "[ ]"
-        } else {
+    let line = |(index, row): (usize, &FileRow)| {
+        let mark = if app.row_checked(rows, index) {
             "[x]"
+        } else {
+            "[ ]"
         };
-        Line::from(format!("{mark} {path}"))
+        Line::from(format!("{}{mark} {}", "  ".repeat(row.depth), row.name))
     };
-    let lines = files.iter().map(line).collect();
+    let lines = rows.iter().enumerate().map(line).collect();
     entries(frame, area, block, lines, Some(selected), "No files.");
 }

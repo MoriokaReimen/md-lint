@@ -1,9 +1,11 @@
 //! Integration tests for spec `tui`: the `--tui` checks that happen before the screen
 //! opens. Stdin and stdout are not terminals here, so the TUI itself never starts; its
-//! behaviour (AC-4 to AC-20, AC-22 to AC-40, AC-42 to AC-56, the TUI part of AC-59, AC-60 and of AC-63)
+//! behaviour (AC-4 to AC-20, AC-22 to AC-40, AC-42 to AC-56, the TUI part of AC-59, AC-60,
+//! the TUI part of AC-63, AC-64, AC-65, the TUI parts of AC-66 and AC-72, AC-67 to AC-71)
 //! is unit-tested in `src/tui/mod.rs` (FR-70 to FR-73 helpers in `src/tui/edit.rs`), AC-41
 //! in `src/tui/help.rs`. AC-21 is a manual check. AC-57, AC-58, AC-61, AC-62 (contract
-//! C-39 to C-41), the plain-run part of AC-63 and the plain-run part of AC-59 (FR-83) drive the plain CLI run.
+//! C-39 to C-41) and the plain-run parts of AC-59 (FR-83), AC-63, AC-66 and AC-72 drive the
+//! plain CLI run.
 
 mod common;
 
@@ -222,4 +224,40 @@ fn ac_59_fr_83_c_5_plain_run_skips_dot_directories() {
         .write(".hidden.md", A_BAD)
         .write(".md-lint.toml", "");
     assert_eq!(sandbox.run(&["."]), out(&a_bad_findings("./a.md"), 1));
+}
+
+/// `<config header>` of the acceptance criteria (FR-70).
+const CONFIG_HEADER: &str = "# md-lint configuration file, written by md-lint --tui.\n# Each [rules.<rule-id>] table configures one rule. A key that is not set uses its default.\n# [[terms]]: word-lint reports each variant and suggests the preferred term.\n# [[acronyms]]: acronym-definition treats each name as defined, with its expansion.\n\n";
+
+#[test]
+fn ac_66_fr_87_c_39_plain_run_skips_the_directory_excluded_in_the_tui() {
+    let sandbox = Sandbox::new("tui_ac_66");
+    // The file the TUI part of AC-66 saves (AC-65: header, FR-82 comment, `docs/**`).
+    let config = format!(
+        "{CONFIG_HEADER}# Files that md-lint does not lint (paths as shown in the TUI).\nexclude = [\"docs/**\"]\n"
+    );
+    sandbox
+        .write("a.md", A_BAD)
+        .write("docs/b.md", A_BAD)
+        .write("docs/sub/c.md", A_BAD)
+        .write(".md-lint.toml", &config);
+    assert_eq!(
+        sandbox.run(&["--rule", "heading-hierarchy", "."]),
+        out(
+            "./a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]\n",
+            1
+        )
+    );
+}
+
+#[test]
+fn ac_72_fr_87_c_39_escaped_directory_entry_excludes_its_files() {
+    let sandbox = Sandbox::new("tui_ac_72");
+    sandbox
+        .write("d[1]/a.md", A_BAD)
+        .write(".md-lint.toml", "exclude = ['d\\[1\\]/**']\n");
+    assert_eq!(
+        sandbox.run(&["--rule", "heading-hierarchy", "."]),
+        out("", 0)
+    );
 }
