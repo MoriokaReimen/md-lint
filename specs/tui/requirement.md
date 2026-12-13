@@ -3,7 +3,7 @@ type: Requirement
 title: Terminal user interface
 description: Interactive terminal mode for editing the configuration and the dictionary (terms and acronyms) and for running lint on the edited settings.
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: "2026-12-13T12:00:00Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-13T13:00:00Z" }
 ---
 
 # Terminal user interface
@@ -117,7 +117,7 @@ These keys work when no text input, prompt or popup is open, in addition to the 
 - FR-60: Saving writes acronyms as `[[acronyms]]` tables with `name` and `expansion`, after the `[[terms]]` tables, and follows FR-32, FR-33 and FR-35.
 
 ### Help box
-- FR-61: In the Rules tab the right column holds the `Options: <rule-id>` box on top and a bordered box titled `Help` below it. The Options box is as tall as its lines (the options, or `No options.`) plus its two borders; the Help box takes the rest of the height. The Help box text wraps at word boundaries to the box width.
+- FR-61: In the Rules tab the right column holds a bordered box titled `Help` on top and the `Options: <rule-id>` box below it. The Help box is 9 rows tall: 7 text lines plus its two borders. The Options box takes the rest of the height. The Help box text wraps at word boundaries to the box width.
 - FR-62: When the left pane has the selection, the Help box shows the description of the selected rule from the table in FR-64.
 - FR-63: When the right pane has the selection, the Help box shows three parts for the selected option, from the table in FR-64, each starting on a new line:
   - the option's description;
@@ -174,7 +174,7 @@ These keys work when no text input, prompt or popup is open, in addition to the 
   | `sentence-lint` | `max_chars` | Most characters allowed in a Japanese sentence. | `80` |
   | `sentence-lint` | `max_words` | Most words allowed in an English sentence. | `25` |
   | `word-lint` | `dictionary` | Dictionary file, relative to the configuration file. When empty, word-lint reports nothing. | `"md-lint.dict.toml"` |
-- FR-65: Every rule has a description and every option has a description and an example in FR-64. Each example is a valid value of the option's type and differs from its default.
+- FR-65: Every rule has a description and every option has a description and an example in FR-64. Each example is a valid value of the option's type and differs from its default. Every Help box text of FR-62 and FR-63 fits in the 7 text lines of FR-61 at an 80-column screen.
 
 ## Acceptance Criteria
 The TUI is tested with its state driven by key events and rendered to a `ratatui` `TestBackend` of 80×24 cells in a temporary directory. "Screen shows X" means some screen line contains X.
@@ -217,11 +217,11 @@ The TUI is tested with its state driven by key events and rendered to a `ratatui
 - AC-35 (FR-59): In the Dictionary tab after AC-34, when `a`, typing `Rag`, `Enter` are sent, then the status line shows `invalid acronym 'Rag'` and the `Acronym: ` input is still open; after replacing the text with `RAG` and `Enter`, the status line shows `duplicate acronym 'RAG'`; after replacing the text with `AST`, `Enter`, typing ` `, `Enter`, the status line shows `empty expansion for 'AST'` and the `Expansion: ` input is still open.
 - AC-36 (FR-55, FR-57, FR-58, FR-60): Given `md-lint.dict.toml` = `"[[terms]]\npreferred = \"A\"\nvariants = [\"a\"]\n\n[[acronyms]]\nname = \"RAG\"\nexpansion = \"x\"\n"` and no `md-lint.toml`, when `2`, `l`, `e`, `Enter`, replacing the expansion text with `検索拡張生成`, `Enter` are sent, then the screen shows `RAG  検索拡張生成` and `A <- a`; after `d`, the screen shows `Delete acronym 'RAG'? (y/n)`; after `y`, the screen shows `No acronyms.`; after `h`, `d`, the screen shows `Delete term 'A'? (y/n)`.
 
-- AC-37 (FR-61, FR-62): Given no `md-lint.toml`, when the TUI starts and `Down` is pressed until `section-size` is selected, then the screen shows a box titled `Help` below the box `Options: section-size`, both in the right column, and the text inside the Help box, its lines trimmed and joined with single spaces, is `Sections that are too long or too short.`
+- AC-37 (FR-61, FR-62): Given no `md-lint.toml`, when the TUI starts and `Down` is pressed until `section-size` is selected, then the screen shows a box titled `Help` of 9 rows directly above the box `Options: section-size`, both in the right column, the Help box's top border on the row below the tab bar and the Options box's bottom border on the row above the key-hint line, and the text inside the Help box, its lines trimmed and joined with single spaces, is `Sections that are too long or too short.`
 - AC-38 (FR-63): In the state of AC-37, when `l` is pressed, then the joined Help box text (as in AC-37) is `Most estimated tokens allowed in a section body. Type: integer  Default: 1000 Example: max_tokens = 2000`, and some screen line contains `Type: integer  Default: 1000` and some screen line contains `Example: max_tokens = 2000`; after `j`, some screen line contains `Example: min_lines = 1`; after `h`, the joined Help box text is again `Sections that are too long or too short.`
 - AC-39 (FR-62): Given no `md-lint.toml`, when `heading-hierarchy` is selected, then the right pane shows `No options.` and the joined Help box text is `Skipped heading levels, such as # followed by ###.`
 - AC-40 (FR-63): Given no `md-lint.toml`, when `duplicate-section` is selected and `l`, `j` are pressed, then some screen line contains `Type: float  Default: 0.9` and some screen line contains `Example: similarity = 0.8`.
-- AC-41 (FR-65): For every rule, a unit test checks that its description is not empty, and that every option has a non-empty description and an example that parses as a TOML value its type accepts and that differs from its default.
+- AC-41 (FR-65): For every rule, a unit test checks that its description is not empty, and that every option has a non-empty description and an example that parses as a TOML value its type accepts and that differs from its default, and that each Help box text of FR-62 and FR-63, wrapped as rendered, takes at most 7 lines.
 
 ## Out of Scope
 - Mouse support and custom key bindings.

@@ -138,10 +138,8 @@ fn rules_tab(app: &App, frame: &mut Frame, area: Rect) {
     let block = boxed("Rules".to_string(), app.option.is_none());
     list(frame, left, block, lines.collect(), Some(app.rule));
     let rule = app.selected_rule();
-    // The Options box fits its lines (or `No options.`) plus borders; Help takes the rest (FR-61).
-    let height = rule.options().len().max(1) as u16 + 2;
-    let [right, help] =
-        Layout::vertical([Constraint::Length(height), Constraint::Min(0)]).areas(right);
+    // Help is 7 text lines plus borders on top; Options takes the rest (FR-61).
+    let [help, right] = Layout::vertical([Constraint::Length(9), Constraint::Min(0)]).areas(right);
     frame.render_widget(help_box(app, rule), help);
     let block = boxed(format!("Options: {}", rule.id()), app.option.is_some());
     if rule.options().is_empty() {

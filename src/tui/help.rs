@@ -249,6 +249,10 @@ pub(super) fn option_help(id: &str, name: &str) -> (&'static str, &'static str) 
 
 #[cfg(test)]
 mod tests {
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::text::Line;
+    use ratatui::widgets::{Paragraph, Widget, Wrap};
     use toml::Table;
 
     use super::*;
@@ -509,6 +513,41 @@ mod tests {
                     spec.default_value(),
                     "example of {at} equals the default"
                 );
+            }
+        }
+    }
+
+    /// The number of rows `lines` take in the Help box at an 80-column screen, wrapped
+    /// as rendered (FR-61): the right column is 80 - 42 columns, minus two borders.
+    fn wrapped_rows(lines: Vec<Line<'static>>) -> usize {
+        let area = Rect::new(0, 0, 36, 50);
+        let mut buffer = Buffer::empty(area);
+        Paragraph::new(lines)
+            .wrap(Wrap { trim: true })
+            .render(area, &mut buffer);
+        (0..area.height)
+            .rev()
+            .find(|y| (0..area.width).any(|x| buffer[(x, *y)].symbol() != " "))
+            .map_or(0, |y| usize::from(y) + 1)
+    }
+
+    #[test]
+    fn ac_41_fr_65_every_help_text_fits_in_seven_lines() {
+        for rule in rules::all() {
+            let rows = wrapped_rows(vec![Line::from(rule_description(rule.id()))]);
+            assert!(rows <= 7, "{}: {rows} lines", rule.id());
+            for spec in rule.options() {
+                let (description, example) = option_help(rule.id(), spec.name);
+                let rows = wrapped_rows(vec![
+                    Line::from(description),
+                    Line::from(format!(
+                        "Type: {}  Default: {}",
+                        spec.kind.name(),
+                        spec.default_value()
+                    )),
+                    Line::from(format!("Example: {} = {example}", spec.name)),
+                ]);
+                assert!(rows <= 7, "{}.{}: {rows} lines", rule.id(), spec.name);
             }
         }
     }
