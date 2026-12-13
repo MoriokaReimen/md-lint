@@ -121,11 +121,12 @@ pub struct App {
 
 /// Reads a file that may not exist yet: a missing file gives the empty text (FR-4).
 fn read_or_empty(path: &Path, shown: &str) -> Result<String, String> {
-    use std::io::ErrorKind::{IsADirectory, NotFound};
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
         // AC-20 taken literally: a directory in place of the file does not stop the start.
-        Err(error) if matches!(error.kind(), NotFound | IsADirectory) => Ok(String::new()),
+        // Checked by path: Windows reports a directory as "Access is denied", not IsADirectory.
+        Err(_) if path.is_dir() => Ok(String::new()),
         Err(error) => Err(format!("{shown}: {}", io_reason(&error))),
     }
 }
@@ -1847,8 +1848,10 @@ mod tests {
         // linted by absolute path here and shown relative to the directory.
         let path = tmp.0.join("a.md").to_string_lossy().into_owned();
         let outcome = runner::lint(&[path], Arc::new(Settings::default())).await;
-        let expected =
-            todo::render(&outcome.findings).replace(&format!("{}/", tmp.0.display()), "");
+        let expected = todo::render(&outcome.findings).replace(
+            &format!("{}{}", tmp.0.display(), std::path::MAIN_SEPARATOR),
+            "",
+        );
         assert!(
             expected.contains(&format!("- [ ] {A_FINDING}\n")),
             "{expected}"
@@ -3251,6 +3254,8 @@ mod tests {
         assert!(!has_exclude_key(&tmp), "{:?}", tmp.read(".md-lint.toml"));
     }
 
+    // Unix-only: Windows forbids `*`, `?` and `\` in file names.
+    #[cfg(unix)]
     #[test]
     fn fr_77_escapes_every_glob_character() {
         let tmp = Tmp::new("fr_77_chars");

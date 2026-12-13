@@ -70,9 +70,15 @@ pub struct Outcome {
     pub files: usize,
 }
 
-/// Removes the ` (os error N)` suffix from an I/O error, leaving the operating system's
-/// description, e.g. `No such file or directory`.
+/// Describes an I/O error without the ` (os error N)` suffix. Not-found and permission
+/// errors use the Unix wording on every system, e.g. `No such file or directory`.
 pub fn io_reason(error: &std::io::Error) -> String {
+    // The contract's wording (C-22, C-25), which Windows words differently.
+    match error.kind() {
+        std::io::ErrorKind::NotFound => return "No such file or directory".to_string(),
+        std::io::ErrorKind::PermissionDenied => return "Permission denied".to_string(),
+        _ => {}
+    }
     let text = error.to_string();
     match text.rfind(" (os error ") {
         Some(index) => text[..index].to_string(),
