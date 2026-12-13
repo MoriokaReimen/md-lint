@@ -1,4 +1,4 @@
-//! The texts of the Help box in the Rules tab (spec `tui` FR-61 to FR-65): a description
+//! The texts of the Help box in the Config tab (spec `tui` FR-61 to FR-65): a description
 //! of every rule, and a description and an example value of every rule option.
 
 /// Rule id and description (FR-64).
