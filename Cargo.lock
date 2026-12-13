@@ -776,6 +776,7 @@ dependencies = [
 name = "md-lint"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
  "chrono",
  "clap",
  "percent-encoding",

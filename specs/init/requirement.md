@@ -30,6 +30,6 @@ Option `--init`. Writes a commented configuration file that lists every rule wit
 - AC-7 (FR-7): Given an empty directory and `a.md` = `"# A\n## B\n"`, when `md-lint --rule heading-hierarchy a.md`, then `md-lint.toml` does not exist.
 
 ## Out of Scope
-- Generating the dictionary file (`md-lint.dict.toml`).
+- Writing the preset terms (spec config-dictionary FR-7); the TUI adds them (spec tui FR-66 to FR-69).
 - A `--force` option to overwrite an existing file.
 - Interactive prompts.

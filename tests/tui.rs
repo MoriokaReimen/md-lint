@@ -1,7 +1,7 @@
 //! Integration tests for spec `tui`: the `--tui` checks that happen before the screen
 //! opens. Stdin and stdout are not terminals here, so the TUI itself never starts; its
-//! behaviour (AC-4 to AC-20, AC-22 to AC-40, AC-42 to AC-45) is unit-tested in
-//! `src/tui/mod.rs` (FR-66 to FR-70 helpers in `src/tui/edit.rs`), AC-41 in
+//! behaviour (AC-4 to AC-20, AC-22 to AC-40, AC-42 to AC-49) is unit-tested in
+//! `src/tui/mod.rs` (FR-70 to FR-73 helpers in `src/tui/edit.rs`), AC-41 in
 //! `src/tui/help.rs`. AC-21 is a manual check.
 
 mod common;
@@ -66,15 +66,15 @@ fn ac_3_invalid_config_is_reported_before_the_screen_opens() {
 }
 
 #[test]
-fn ac_3_fr_6_invalid_dictionary_is_reported_before_the_screen_opens() {
+fn ac_3_fr_6_invalid_terms_are_reported_before_the_screen_opens() {
     let sandbox = Sandbox::new("tui_ac_3_dict");
     sandbox.write(
-        "md-lint.dict.toml",
+        "md-lint.toml",
         "[[terms]]\npreferred = \"A\"\nvariants = [\"A\"]\n",
     );
     assert_eq!(
         sandbox.run(&["--tui"]),
-        err("md-lint: md-lint.dict.toml: invalid dictionary: duplicate term 'A'\n")
+        err("md-lint: md-lint.toml: invalid config: duplicate term 'A'\n")
     );
 }
 
@@ -82,11 +82,11 @@ fn ac_3_fr_6_invalid_dictionary_is_reported_before_the_screen_opens() {
 fn ac_3_fr_6_invalid_acronym_is_reported_before_the_screen_opens() {
     let sandbox = Sandbox::new("tui_ac_3_acronym");
     sandbox.write(
-        "md-lint.dict.toml",
+        "md-lint.toml",
         "[[acronyms]]\nname = \"Rag\"\nexpansion = \"x\"\n",
     );
     assert_eq!(
         sandbox.run(&["--tui"]),
-        err("md-lint: md-lint.dict.toml: invalid dictionary: invalid acronym 'Rag'\n")
+        err("md-lint: md-lint.toml: invalid config: invalid acronym 'Rag'\n")
     );
 }

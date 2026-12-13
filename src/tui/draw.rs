@@ -18,7 +18,7 @@ use crate::runner::Outcome;
 const TABS: [&str; 3] = ["[1] Rules", "[2] Dictionary", "[3] Lint"];
 
 /// The lines of the `Keys` popup (FR-51).
-const HELP: [&str; 15] = [
+const HELP: [&str; 16] = [
     "1/2/3 Tab S-Tab  switch tab",
     "j/k Down/Up      move",
     "g/G Home/End     first/last",
@@ -29,6 +29,7 @@ const HELP: [&str; 15] = [
     "i/Enter          edit option",
     "x                reset option",
     "a/e/d            add/edit/delete entry",
+    "p                add preset terms",
     "r                run lint",
     "t                write todo.md",
     ":w :q :wq :q!    save/quit",
@@ -84,10 +85,12 @@ fn tab_bar(app: &App) -> Line<'static> {
 fn hint_line(app: &App) -> String {
     let text = match (&app.modal, app.tab, app.option) {
         (Modal::Command(text), ..) => return format!(":{text}_"),
-        (Modal::Input(_) | Modal::Quit | Modal::Delete, ..) => "Enter apply  Esc cancel",
+        (Modal::Input(_) | Modal::Quit | Modal::Delete | Modal::Presets, ..) => {
+            "Enter apply  Esc cancel"
+        }
         (_, 0, None) => "j/k move  Space toggle  s severity  l/Enter options  ? help  q quit",
         (_, 0, Some(_)) => "j/k move  i/Enter edit  x reset  h/Esc back  ? help",
-        (_, 1, _) => "j/k move  h/l box  a add  e edit  d delete  ? help  q quit",
+        (_, 1, _) => "j/k move  h/l box  a add  e edit  d delete  p presets  ? help  q quit",
         _ => "j/k scroll  r run  t todo.md  ? help  q quit",
     };
     text.to_string()
@@ -191,7 +194,7 @@ fn dictionary_tab(app: &App, frame: &mut Frame, area: Rect) {
         Line::from(format!("{} <- {variants}", term.preferred))
     });
     let block = boxed(
-        format!("Dictionary: {}", app.dictionary_shown()),
+        format!("Dictionary: {}", app.config_file),
         !app.acronym_focus,
     );
     let selected = (!app.acronym_focus).then_some(app.term);
@@ -324,6 +327,7 @@ fn popup(app: &App, frame: &mut Frame, area: Rect) {
         Modal::None | Modal::Command(_) => return,
         Modal::Quit => ("Confirm", vec![QUIT_PROMPT.to_string()], 60),
         Modal::Delete => ("Confirm", vec![delete_prompt(app)], 60),
+        Modal::Presets => ("Confirm", vec!["Add preset terms? (y/n)".to_string()], 60),
         // The `_` marks the cursor, which is always at the end of the text.
         Modal::Input(input) => ("Input", vec![format!("{}{}_", input.label, input.text)], 60),
         Modal::Help => ("Keys", HELP.map(String::from).to_vec(), 40),
