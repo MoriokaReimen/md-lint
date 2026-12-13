@@ -54,6 +54,10 @@ pub struct Args {
     #[arg(long)]
     pub tui: bool,
 
+    /// Write the default configuration file and exit
+    #[arg(long)]
+    pub init: bool,
+
     /// Files to lint, or directories to search for .md files
     #[arg(value_name = "PATH")]
     pub paths: Vec<String>,
@@ -79,6 +83,9 @@ pub async fn run() -> ExitCode {
 async fn execute(args: Args) -> Result<ExitCode, String> {
     if args.tui {
         return run_tui(args);
+    }
+    if args.init {
+        return write_default_config(args.config.as_deref().unwrap_or(DEFAULT_CONFIG));
     }
     let config = load_config(args.config.as_deref())?;
     if args.list_rules {
@@ -164,6 +171,36 @@ fn tui_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::
         }
     }
     Ok(())
+}
+
+/// The configuration `--init` writes: the repository's `md-lint.toml`, embedded at build
+/// time (spec `init` FR-3).
+pub fn default_config() -> &'static str {
+    include_str!("../md-lint.toml")
+}
+
+/// Writes [`default_config`] to `file` without overwriting it (spec `init` FR-1, FR-2) and
+/// returns exit code 0.
+///
+/// # Errors
+/// Returns `<file>: already exists` when `file` exists (FR-4) and `<file>: <reason>` when
+/// it cannot be written (FR-5).
+fn write_default_config(file: &str) -> Result<ExitCode, String> {
+    let created = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(file)
+        .and_then(|mut handle| handle.write_all(default_config().as_bytes()));
+    match created {
+        Ok(()) => {
+            eprintln!("md-lint: created {file}");
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err(format!("{file}: already exists"))
+        }
+        Err(error) => Err(format!("{file}: {}", runner::io_reason(&error))),
+    }
 }
 
 /// Loads the configuration (contract C-24, C-25, C-27). `path` is the `--config` value.
@@ -260,6 +297,18 @@ mod tests {
         let list = rule_list(&config);
         assert!(list.contains("\nsecret-pattern (disabled)\n"));
         assert_eq!(list.matches("(disabled)").count(), 1);
+    }
+
+    #[test]
+    fn init_fr_3_default_config_is_the_repository_file() {
+        let repo = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/md-lint.toml"));
+        assert_eq!(default_config(), repo);
+    }
+
+    #[test]
+    fn init_fr_3_default_config_is_valid_and_enables_every_rule() {
+        let config = Config::parse(default_config()).unwrap();
+        assert_eq!(rule_list(&config), rule_list(&Config::default()));
     }
 
     #[test]

@@ -31,3 +31,4 @@ description: Requirements for md-lint features and the app-wide contract. Use it
 * [Terminology consistency](word-lint/requirement.md) - Report words written in a variant spelling instead of the preferred term defined in a user dictionary.
 * [Command-line interface](cui/requirement.md) - Parse command-line arguments and provide help, version, rule listing and the switch into TUI mode.
 * [Terminal user interface](tui/requirement.md) - Interactive terminal mode for editing the configuration and the dictionary (terms and acronyms) and for running lint on the edited settings.
+* [Default configuration file generation](init/requirement.md) - Option --init writes the default md-lint.toml when it does not exist yet.

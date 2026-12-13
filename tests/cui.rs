@@ -30,6 +30,7 @@ fn ac_1_help_lists_every_option() {
         "--todo-file <FILE>",
         "--list-rules",
         "--tui",
+        "--init",
         "-h, --help",
         "-V, --version",
     ] {
