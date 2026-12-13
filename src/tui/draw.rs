@@ -1,5 +1,5 @@
 //! Drawing of the TUI (spec `tui` FR-9, FR-10, FR-15, FR-18, FR-22, FR-27, FR-29,
-//! FR-45 to FR-53, FR-61 to FR-63).
+//! FR-45 to FR-53, FR-61 to FR-63, FR-74, FR-76).
 
 use std::collections::BTreeMap;
 
@@ -18,7 +18,7 @@ use crate::runner::Outcome;
 const TABS: [&str; 3] = ["[1] Rules", "[2] Dictionary", "[3] Lint"];
 
 /// The lines of the `Keys` popup (FR-51).
-const HELP: [&str; 16] = [
+const HELP: [&str; 17] = [
     "1/2/3 Tab S-Tab  switch tab",
     "j/k Down/Up      move",
     "g/G Home/End     first/last",
@@ -31,6 +31,7 @@ const HELP: [&str; 16] = [
     "a/e/d            add/edit/delete entry",
     "p                add preset terms",
     "r                run lint",
+    "f                select files",
     "t                write todo.md",
     ":w :q :wq :q!    save/quit",
     "Ctrl+S/Ctrl+C    save/quit",
@@ -85,13 +86,14 @@ fn tab_bar(app: &App) -> Line<'static> {
 fn hint_line(app: &App) -> String {
     let text = match (&app.modal, app.tab, app.option) {
         (Modal::Command(text), ..) => return format!(":{text}_"),
+        (Modal::Files(..), ..) => "j/k move  Space toggle  a all  Esc close",
         (Modal::Input(_) | Modal::Quit | Modal::Delete | Modal::Presets, ..) => {
             "Enter apply  Esc cancel"
         }
         (_, 0, None) => "j/k move  Space toggle  s severity  l/Enter options  ? help  q quit",
         (_, 0, Some(_)) => "j/k move  i/Enter edit  x reset  h/Esc back  ? help",
         (_, 1, _) => "j/k move  h/l box  a add  e edit  d delete  p presets  ? help  q quit",
-        _ => "j/k scroll  r run  t todo.md  ? help  q quit",
+        _ => "j/k scroll  r run  f files  t todo.md  ? help  q quit",
     };
     text.to_string()
 }
@@ -331,6 +333,7 @@ fn popup(app: &App, frame: &mut Frame, area: Rect) {
         // The `_` marks the cursor, which is always at the end of the text.
         Modal::Input(input) => ("Input", vec![format!("{}{}_", input.label, input.text)], 60),
         Modal::Help => ("Keys", HELP.map(String::from).to_vec(), 40),
+        Modal::Files(files, selected) => return files_popup(app, frame, area, files, *selected),
     };
     let height = lines.len() as u16 + 2;
     let area = area.centered(Constraint::Length(width), Constraint::Length(height));
@@ -340,4 +343,23 @@ fn popup(app: &App, frame: &mut Frame, area: Rect) {
         Paragraph::new(lines).block(Block::bordered().title(title)),
         area,
     );
+}
+
+/// The `Files` popup: every file of the targets, checked unless excluded, or `No files.`
+/// (FR-74, FR-76). At most 4 rows shorter than the screen; the list scrolls.
+fn files_popup(app: &App, frame: &mut Frame, area: Rect, files: &[String], selected: usize) {
+    let height = (files.len().max(1) as u16 + 2).min(area.height.saturating_sub(4));
+    let area = area.centered(Constraint::Length(60), Constraint::Length(height));
+    frame.render_widget(Clear, area);
+    let block = Block::bordered().title("Files");
+    let line = |path: &String| {
+        let mark = if app.config.excludes(path) {
+            "[ ]"
+        } else {
+            "[x]"
+        };
+        Line::from(format!("{mark} {path}"))
+    };
+    let lines = files.iter().map(line).collect();
+    entries(frame, area, block, lines, Some(selected), "No files.");
 }

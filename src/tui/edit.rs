@@ -53,6 +53,177 @@ pub(super) fn set_key(doc: &mut DocumentMut, id: &str, key: &str, value: Option<
     }
 }
 
+/// The comment line above an `exclude` key added by saving (FR-82).
+const EXCLUDE_COMMENT: &str = "# Files that md-lint does not lint (paths as shown in the TUI).\n";
+
+/// Sets the top-level `exclude` array to `exclude`, or removes the key when it is empty
+/// (FR-77, FR-82). An existing key is replaced in place, keeping its comments.
+///
+/// A new key goes after the top-level values, before the first table. When it is the first
+/// line of the file, the text above the first table (the header of FR-70, a user's
+/// comments) moves above the key's FR-82 comment, so it stays at the top. The first table
+/// then starts with one empty line. Removing the key gives that text back.
+pub(super) fn set_exclude(doc: &mut DocumentMut, exclude: &[String]) {
+    if exclude.is_empty() {
+        if let Some((key, _)) = doc.remove_entry("exclude") {
+            let prefix = raw_prefix(key.leaf_decor().prefix());
+            restore_leading(doc, &prefix.replacen(EXCLUDE_COMMENT, "", 1));
+        }
+        return;
+    }
+    let added = doc.get("exclude").is_none();
+    let leading = if added {
+        take_leading(doc)
+    } else {
+        String::new()
+    };
+    put(
+        doc.as_table_mut(),
+        "exclude",
+        Some(exclude.iter().collect()),
+    );
+    if added {
+        if let Some(mut key) = doc.key_mut("exclude") {
+            key.leaf_decor_mut()
+                .set_prefix(format!("{leading}{EXCLUDE_COMMENT}"));
+        }
+        space_first_table(doc);
+    }
+}
+
+/// The text of a decor prefix; empty when unset.
+fn raw_prefix(prefix: Option<&toml_edit::RawString>) -> String {
+    prefix
+        .and_then(|prefix| prefix.as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// True for a top-level item written under a `[...]` or `[[...]]` header.
+fn is_header(item: &Item) -> bool {
+    item.is_array_of_tables() || item.as_table().is_some_and(|table| !table.is_dotted())
+}
+
+/// The name of the first top-level key written as `key = value`, if any.
+fn first_value_key(doc: &DocumentMut) -> Option<String> {
+    let mut values = doc.iter().filter(|(_, item)| !is_header(item));
+    values.next().map(|(key, _)| key.to_string())
+}
+
+/// Removes and returns the text at the top of a file without top-level values: the part of
+/// the first table's prefix up to its last empty line (comments directly above the table
+/// stay on it), or the trailing text of a file without tables. Empty when the file
+/// has top-level values, as a new key then goes below them.
+fn take_leading(doc: &mut DocumentMut) -> String {
+    if first_value_key(doc).is_some() {
+        return String::new();
+    }
+    if let Some(table) = first_table(doc) {
+        let prefix = raw_prefix(table.decor().prefix());
+        let (detached, attached) = split_detached(&prefix);
+        table.decor_mut().set_prefix(attached);
+        return detached.to_string();
+    }
+    let trailing = doc.trailing().as_str().unwrap_or_default().to_string();
+    doc.set_trailing("");
+    trailing
+}
+
+/// Splits a table prefix after its last empty line: the text up to and including that line
+/// (the header of FR-70, detached comments), and the comments directly above the table.
+fn split_detached(prefix: &str) -> (&str, &str) {
+    let mut end = 0;
+    let mut start = 0;
+    for line in prefix.split_inclusive('\n') {
+        start += line.len();
+        if line.trim().is_empty() {
+            end = start;
+        }
+    }
+    prefix.split_at(end)
+}
+
+/// Puts `text` back at the top of the file: above the first top-level value, else in place
+/// of the empty line above the first table, else before the trailing text.
+fn restore_leading(doc: &mut DocumentMut, text: &str) {
+    if let Some(name) = first_value_key(doc) {
+        if let Some(mut key) = doc.key_mut(&name) {
+            let prefix = raw_prefix(key.leaf_decor().prefix());
+            key.leaf_decor_mut().set_prefix(format!("{text}{prefix}"));
+        }
+    } else if let Some(table) = first_table(doc) {
+        let prefix = raw_prefix(table.decor().prefix());
+        let rest = prefix.strip_prefix('\n').unwrap_or(&prefix);
+        table.decor_mut().set_prefix(format!("{text}{rest}"));
+    } else {
+        let trailing = doc.trailing().as_str().unwrap_or_default().to_string();
+        doc.set_trailing(format!("{text}{trailing}"));
+    }
+}
+
+/// Starts the first table of the file with one empty line, unless its prefix already
+/// starts with one (FR-82).
+fn space_first_table(doc: &mut DocumentMut) {
+    if let Some(table) = first_table(doc) {
+        let prefix = raw_prefix(table.decor().prefix());
+        if !prefix.starts_with(['\n', '\r']) {
+            table.decor_mut().set_prefix(format!("\n{prefix}"));
+        }
+    }
+}
+
+/// One step from a table to a child table: the key, and for an array of tables the index.
+type Step = (String, Option<usize>);
+
+/// The first table written with a header, in the order `toml_edit` writes tables: by
+/// position, a table without one taking the position of the table before it.
+fn first_table(doc: &mut DocumentMut) -> Option<&mut Table> {
+    let mut found = Vec::new();
+    collect_tables(doc.as_table(), &mut Vec::new(), &mut 0, &mut found);
+    // `min_by_key` keeps the first of equal positions, as the stable sort when writing.
+    let (_, path) = found.into_iter().min_by_key(|(position, _)| *position)?;
+    let mut table = doc.as_table_mut();
+    for (key, index) in path {
+        let item = table.get_mut(&key)?;
+        table = match index {
+            None => item.as_table_mut()?,
+            Some(index) => item.as_array_of_tables_mut()?.get_mut(index)?,
+        };
+    }
+    Some(table)
+}
+
+/// Adds the path and position of every table below `table` that is written with a header.
+fn collect_tables(
+    table: &Table,
+    path: &mut Vec<Step>,
+    last: &mut isize,
+    found: &mut Vec<(isize, Vec<Step>)>,
+) {
+    for (key, item) in table.iter() {
+        let children: Vec<(Option<usize>, &Table)> = match item {
+            Item::Table(child) => vec![(None, child)],
+            Item::ArrayOfTables(array) => array
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (Some(i), t))
+                .collect(),
+            _ => continue,
+        };
+        for (index, child) in children {
+            path.push((key.to_string(), index));
+            if !child.is_dotted() {
+                *last = child.position().unwrap_or(*last);
+                if !child.is_implicit() {
+                    found.push((*last, path.clone()));
+                }
+            }
+            collect_tables(child, path, last, found);
+            path.pop();
+        }
+    }
+}
+
 /// Replaces or removes one key. A replaced value keeps its whitespace and comment.
 fn put(table: &mut dyn TableLike, key: &str, value: Option<Value>) {
     let Some(mut value) = value else {
@@ -181,6 +352,10 @@ pub(super) fn order_created(doc: &mut DocumentMut, terms: &[Term]) {
         if let Some(item) = doc.remove(key) {
             doc.insert(key, item);
         }
+    }
+    // The preset terms may be the first table after an added `exclude` (FR-82).
+    if doc.contains_key("exclude") {
+        space_first_table(doc);
     }
 }
 

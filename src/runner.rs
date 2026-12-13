@@ -168,6 +168,13 @@ fn expand(base: &Path, paths: &[String]) -> Vec<Result<String, String>> {
         .collect()
 }
 
+/// The files the PATH arguments expand to, in contract C-7 order, as displayed paths
+/// (contract C-6). A PATH that does not exist or a directory that cannot be read adds
+/// nothing. Excluded files (contract C-39) are listed too (spec `tui` FR-74).
+pub fn files(base: &Path, paths: &[String]) -> Vec<String> {
+    expand(base, paths).into_iter().flatten().collect()
+}
+
 /// Reads and lints one target. At most as many targets as the semaphore has permits are
 /// in progress at once (contract C-36).
 async fn lint_target(
@@ -206,12 +213,20 @@ pub async fn lint(paths: &[String], settings: Arc<Settings>) -> Outcome {
 }
 
 /// [`lint`] with every PATH looked up under `base` (empty for the current directory).
+/// Files excluded by the configuration (contract C-39) are skipped.
 /// Paths in findings and error messages stay as given, without `base` (spec `tui` FR-28).
 pub async fn lint_in(base: &Path, paths: &[String], settings: Arc<Settings>) -> Outcome {
     let parallelism = std::thread::available_parallelism().map_or(1, usize::from);
     let permits = Arc::new(Semaphore::new(parallelism));
+    // Excluded files are neither linted nor counted (contract C-39).
+    let excluded = |target: &Result<String, String>| {
+        target
+            .as_ref()
+            .is_ok_and(|path| settings.config.excludes(path))
+    };
     let tasks: Vec<_> = expand(base, paths)
         .into_iter()
+        .filter(|target| !excluded(target))
         .enumerate()
         .map(|(index, target)| {
             tokio::spawn(lint_target(
