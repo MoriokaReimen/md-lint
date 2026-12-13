@@ -5,7 +5,7 @@
 const RULE_HELP: &[(&str, &str)] = &[
     (
         "acronym-definition",
-        "Acronyms such as RAG must be spelled out at first use. Known acronyms come from a built-in list and the dictionary.",
+        "Acronyms such as RAG must be spelled out at first use. Known acronyms come from a built-in list and the [[acronyms]] of the configuration.",
     ),
     (
         "code-table-integrity",
@@ -64,7 +64,7 @@ const RULE_HELP: &[(&str, &str)] = &[
     ("syntax-lint", "Markdown syntax mistakes."),
     (
         "word-lint",
-        "Inconsistent wording, using the terms of the dictionary.",
+        "Inconsistent wording, using the [[terms]] of the configuration.",
     ),
 ];
 
@@ -220,12 +220,6 @@ const OPTION_HELP: &[(&str, &str, &str, &str)] = &[
         "Most words allowed in an English sentence.",
         "25",
     ),
-    (
-        "word-lint",
-        "dictionary",
-        "Dictionary file, relative to the configuration file. When empty, word-lint reports nothing.",
-        r#""md-lint.dict.toml""#,
-    ),
 ];
 
 /// The description of rule `id` (FR-64), or the empty string for an unknown rule.
@@ -262,7 +256,7 @@ mod tests {
     const RULES: &[(&str, &str)] = &[
         (
             "acronym-definition",
-            "Acronyms such as RAG must be spelled out at first use. Known acronyms come from a built-in list and the dictionary.",
+            "Acronyms such as RAG must be spelled out at first use. Known acronyms come from a built-in list and the [[acronyms]] of the configuration.",
         ),
         (
             "code-table-integrity",
@@ -321,7 +315,7 @@ mod tests {
         ("syntax-lint", "Markdown syntax mistakes."),
         (
             "word-lint",
-            "Inconsistent wording, using the terms of the dictionary.",
+            "Inconsistent wording, using the [[terms]] of the configuration.",
         ),
     ];
 
@@ -476,12 +470,6 @@ mod tests {
             "max_words",
             "Most words allowed in an English sentence.",
             "25",
-        ),
-        (
-            "word-lint",
-            "dictionary",
-            "Dictionary file, relative to the configuration file. When empty, word-lint reports nothing.",
-            r#""md-lint.dict.toml""#,
         ),
     ];
 

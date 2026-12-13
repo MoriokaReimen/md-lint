@@ -2,13 +2,15 @@
 //! parsed from TOML and validated against each rule's [`OptionSpec`] list.
 
 use std::any::Any;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use toml::{Table, Value};
 
 use crate::finding::Severity;
+use crate::rules::acronym_definition::is_acronym;
+use crate::rules::word_lint::{Acronym, Term};
 use crate::rules::{self, Rule};
 
 /// The type of a rule option, as named in the specs.
@@ -229,6 +231,10 @@ pub struct Config {
     pub rules: BTreeMap<&'static str, RuleConfig>,
     /// Directory of the configuration file; empty when it is the current directory.
     pub dir: PathBuf,
+    /// The top-level `[[terms]]` entries in file order (spec config-dictionary FR-1).
+    pub terms: Vec<Term>,
+    /// The top-level `[[acronyms]]` entries in file order (spec config-dictionary FR-2).
+    pub acronyms: Vec<Acronym>,
 }
 
 impl Default for Config {
@@ -241,6 +247,8 @@ impl Default for Config {
         Config {
             rules,
             dir: PathBuf::new(),
+            terms: Vec::new(),
+            acronyms: Vec::new(),
         }
     }
 }
@@ -251,7 +259,8 @@ impl Config {
     /// # Errors
     /// Returns the `<detail>` of contract C-27: the TOML parser's message,
     /// `unknown rule '<rule-id>'`, `unknown key '<dotted.key>'`, or
-    /// `invalid value for '<dotted.key>': expected <type>`.
+    /// `invalid value for '<dotted.key>': expected <type>`, and for the `[[terms]]` and
+    /// `[[acronyms]]` tables the details of spec config-dictionary FR-3 to FR-5.
     ///
     /// # Examples
     /// ```
@@ -265,17 +274,33 @@ impl Config {
             .map_err(|error: toml::de::Error| error.message().to_string())?;
         let mut config = Config::default();
         for (key, value) in &table {
-            if key != "rules" {
-                return Err(format!("unknown key '{key}'"));
-            }
-            let rules = value
-                .as_table()
-                .ok_or_else(|| wrong_type("rules", "table"))?;
-            for (id, value) in rules {
-                config.apply_rule(id, value)?;
-            }
+            config.apply_top(key, value)?;
         }
+        check_terms(&config.terms)?;
+        check_acronyms(&config.acronyms)?;
         Ok(config)
+    }
+
+    /// Applies one top-level key: `rules`, `terms` or `acronyms` (contract C-26).
+    fn apply_top(&mut self, key: &str, value: &Value) -> Result<(), String> {
+        match key {
+            "rules" => self.apply_rules(value)?,
+            "terms" => self.terms = entries(value, "terms", parse_term)?,
+            "acronyms" => self.acronyms = entries(value, "acronyms", parse_acronym)?,
+            _ => return Err(format!("unknown key '{key}'")),
+        }
+        Ok(())
+    }
+
+    /// Applies the `[rules]` table: one `[rules.<id>]` table per rule.
+    fn apply_rules(&mut self, value: &Value) -> Result<(), String> {
+        let rules = value
+            .as_table()
+            .ok_or_else(|| wrong_type("rules", "table"))?;
+        for (id, value) in rules {
+            self.apply_rule(id, value)?;
+        }
+        Ok(())
     }
 
     /// Applies one `[rules.<id>]` table.
@@ -290,6 +315,120 @@ impl Config {
         }
         Ok(())
     }
+}
+
+/// The text of the preset dictionary compiled into the binary: `[[terms]]` tables only
+/// (spec config-dictionary FR-7 to FR-10).
+pub const PRESETS: &str = include_str!("presets.toml");
+
+/// The preset terms in preset order (spec config-dictionary FR-7), parsed from [`PRESETS`].
+/// Written into a new configuration by the TUI (spec tui FR-66 to FR-69).
+pub fn preset_terms() -> Vec<Term> {
+    // The test `ac_12_fr_7_fr_8_fr_10_preset_dictionary_is_a_valid_config_of_3000_terms`
+    // keeps PRESETS valid, so the fallback to no terms never happens in a release.
+    Config::parse(PRESETS)
+        .map(|config| config.terms)
+        .unwrap_or_default()
+}
+
+/// The array of tables `value` (top-level key `key`), each entry parsed by `parse_one`.
+fn entries<T>(
+    value: &Value,
+    key: &str,
+    parse_one: fn(&Table) -> Result<T, String>,
+) -> Result<Vec<T>, String> {
+    let not_tables = || wrong_type(key, "array of tables");
+    let items = value.as_array().ok_or_else(not_tables)?;
+    items
+        .iter()
+        .map(|item| parse_one(item.as_table().ok_or_else(not_tables)?))
+        .collect()
+}
+
+/// Rejects a key of the `[[<table>]]` entry `entry` that is not in `allowed` (FR-3).
+fn only_keys(entry: &Table, table: &str, allowed: &[&str]) -> Result<(), String> {
+    match entry.keys().find(|key| !allowed.contains(&key.as_str())) {
+        Some(key) => Err(format!("unknown key '{table}.{key}'")),
+        None => Ok(()),
+    }
+}
+
+/// The string key `key` of the `[[<table>]]` entry `entry` (FR-3).
+fn string_key(entry: &Table, table: &str, key: &str) -> Result<String, String> {
+    let value = entry
+        .get(key)
+        .ok_or_else(|| format!("missing key '{table}.{key}'"))?;
+    let text = value
+        .as_str()
+        .ok_or_else(|| format!("'{table}.{key}' must be a string"))?;
+    Ok(text.to_string())
+}
+
+/// Parses one `[[terms]]` table: exactly the keys `preferred` and `variants`
+/// (config-dictionary FR-1, FR-3).
+fn parse_term(entry: &Table) -> Result<Term, String> {
+    only_keys(entry, "terms", &["preferred", "variants"])?;
+    let preferred = string_key(entry, "terms", "preferred")?;
+    let not_strings = || "'terms.variants' must be an array of strings".to_string();
+    let variants = entry
+        .get("variants")
+        .ok_or("missing key 'terms.variants'")?
+        .as_array()
+        .ok_or_else(not_strings)?
+        .iter()
+        .map(|variant| variant.as_str().map(str::to_string))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(not_strings)?;
+    Ok(Term {
+        preferred,
+        variants,
+    })
+}
+
+/// Parses one `[[acronyms]]` table: exactly the string keys `name` and `expansion`
+/// (config-dictionary FR-2, FR-3).
+fn parse_acronym(entry: &Table) -> Result<Acronym, String> {
+    only_keys(entry, "acronyms", &["name", "expansion"])?;
+    Ok(Acronym {
+        name: string_key(entry, "acronyms", "name")?,
+        expansion: string_key(entry, "acronyms", "expansion")?,
+    })
+}
+
+/// Rejects an empty string and a string used more than once across all terms
+/// (config-dictionary FR-4).
+fn check_terms(terms: &[Term]) -> Result<(), String> {
+    let mut seen = HashSet::new();
+    for string in terms
+        .iter()
+        .flat_map(|term| std::iter::once(&term.preferred).chain(&term.variants))
+    {
+        if string.is_empty() {
+            return Err("empty term".to_string());
+        }
+        if !seen.insert(string) {
+            return Err(format!("duplicate term '{string}'"));
+        }
+    }
+    Ok(())
+}
+
+/// Rejects, for the first problem in file order, a name that is not an acronym, an empty
+/// expansion and a repeated name (config-dictionary FR-5).
+fn check_acronyms(acronyms: &[Acronym]) -> Result<(), String> {
+    let mut seen = HashSet::new();
+    for Acronym { name, expansion } in acronyms {
+        if !is_acronym(name) {
+            return Err(format!("invalid acronym '{name}'"));
+        }
+        if expansion.trim().is_empty() {
+            return Err(format!("empty expansion for '{name}'"));
+        }
+        if !seen.insert(name) {
+            return Err(format!("duplicate acronym '{name}'"));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -437,5 +576,349 @@ mod tests {
         config.set_data(7_u32);
         assert_eq!(config.data::<u32>(), Some(&7));
         assert_eq!(config.data::<String>(), None);
+    }
+
+    // ---- config-dictionary: [[terms]] and [[acronyms]] (FR-1 to FR-6) ----
+
+    fn term(preferred: &str, variants: &[&str]) -> Term {
+        Term {
+            preferred: preferred.to_string(),
+            variants: variants.iter().map(|v| v.to_string()).collect(),
+        }
+    }
+
+    fn acronym(name: &str, expansion: &str) -> Acronym {
+        Acronym {
+            name: name.to_string(),
+            expansion: expansion.to_string(),
+        }
+    }
+
+    /// A configuration of one `[[acronyms]]` entry.
+    fn one_acronym(name: &str, expansion: &str) -> String {
+        format!("[[acronyms]]\nname = \"{name}\"\nexpansion = \"{expansion}\"\n")
+    }
+
+    /// The `<detail>` that [`Config::parse`] returns for `text`.
+    #[track_caller]
+    fn detail(text: &str) -> String {
+        match Config::parse(text) {
+            Ok(_) => panic!("accepted: {text:?}"),
+            Err(detail) => detail,
+        }
+    }
+
+    #[test]
+    fn config_dictionary_fr_1_parses_terms_in_file_order_next_to_rules() {
+        let text = "[rules.section-size]\nmax_tokens = 2000\n\n[[terms]]\npreferred = \"サーバー\"\nvariants = [\"サーバ\"]\n\n[[terms]]\npreferred = \"GitHub\"\nvariants = [\"Github\", \"github\"]\n";
+        let config = Config::parse(text).unwrap();
+        assert_eq!(
+            config.terms,
+            [
+                term("サーバー", &["サーバ"]),
+                term("GitHub", &["Github", "github"])
+            ]
+        );
+        assert!(config.acronyms.is_empty());
+        assert_eq!(config.rules["section-size"].limit("max_tokens"), 2000);
+    }
+
+    #[test]
+    fn config_dictionary_fr_1_accepts_empty_variants_crlf_and_no_trailing_newline() {
+        let config = Config::parse("[[terms]]\r\npreferred = \"A\"\r\nvariants = []").unwrap();
+        assert_eq!(config.terms, [term("A", &[])]);
+    }
+
+    #[test]
+    fn config_dictionary_fr_2_parses_acronyms_in_file_order() {
+        let text = "[[acronyms]]\nname = \"RAG\"\nexpansion = \"Retrieval-Augmented Generation\"\n\n[[acronyms]]\nname = \"AST\"\nexpansion = \"抽象構文木\"\n";
+        let config = Config::parse(text).unwrap();
+        assert_eq!(
+            config.acronyms,
+            [
+                acronym("RAG", "Retrieval-Augmented Generation"),
+                acronym("AST", "抽象構文木")
+            ]
+        );
+        assert!(config.terms.is_empty());
+    }
+
+    #[test]
+    fn config_dictionary_fr_1_fr_2_terms_and_acronyms_in_one_file() {
+        let text = "[[terms]]\npreferred = \"サーバー\"\nvariants = [\"サーバ\"]\n[[acronyms]]\nname = \"RAG\"\nexpansion = \"検索拡張生成\"\n";
+        let config = Config::parse(text).unwrap();
+        assert_eq!(config.terms, [term("サーバー", &["サーバ"])]);
+        assert_eq!(config.acronyms, [acronym("RAG", "検索拡張生成")]);
+    }
+
+    #[test]
+    fn config_dictionary_fr_1_fr_2_without_tables_there_are_none() {
+        for text in ["", "[rules.word-lint]\nenabled = false\n"] {
+            let config = Config::parse(text).unwrap();
+            assert!(config.terms.is_empty(), "{text}");
+            assert!(config.acronyms.is_empty(), "{text}");
+        }
+        assert!(Config::default().terms.is_empty());
+        assert!(Config::default().acronyms.is_empty());
+    }
+
+    #[test]
+    fn config_dictionary_fr_3_unknown_and_missing_keys() {
+        let cases = [
+            (
+                "[[terms]]\npreferred = \"A\"\nvariant = [\"a\"]\n",
+                "unknown key 'terms.variant'",
+            ),
+            (
+                "[[terms]]\npreferred = \"A\"\nvariants = []\nnote = \"x\"\n",
+                "unknown key 'terms.note'",
+            ),
+            (
+                "[[terms]]\nvariants = [\"a\"]\n",
+                "missing key 'terms.preferred'",
+            ),
+            (
+                "[[terms]]\npreferred = \"A\"\n",
+                "missing key 'terms.variants'",
+            ),
+            (
+                "[[acronyms]]\nname = \"RAG\"\nexpansion = \"x\"\nnote = \"y\"\n",
+                "unknown key 'acronyms.note'",
+            ),
+            (
+                "[[acronyms]]\nname = \"RAG\"\n",
+                "missing key 'acronyms.expansion'",
+            ),
+            (
+                "[[acronyms]]\nexpansion = \"x\"\n",
+                "missing key 'acronyms.name'",
+            ),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(detail(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn config_dictionary_fr_3_wrong_types() {
+        let cases = [
+            (
+                "[[terms]]\npreferred = 1\nvariants = []\n",
+                "'terms.preferred' must be a string",
+            ),
+            (
+                "[[terms]]\npreferred = \"A\"\nvariants = \"a\"\n",
+                "'terms.variants' must be an array of strings",
+            ),
+            (
+                "[[terms]]\npreferred = \"A\"\nvariants = [1]\n",
+                "'terms.variants' must be an array of strings",
+            ),
+            (
+                "[[acronyms]]\nname = 1\nexpansion = \"x\"\n",
+                "'acronyms.name' must be a string",
+            ),
+            (
+                "[[acronyms]]\nname = \"RAG\"\nexpansion = [\"x\"]\n",
+                "'acronyms.expansion' must be a string",
+            ),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(detail(text), expected, "{text}");
+        }
+    }
+
+    // The spec gives no `<detail>` for `terms` or `acronyms` that are not arrays of tables;
+    // only the rejection is checked.
+    #[test]
+    fn config_dictionary_fr_1_fr_2_tables_must_be_arrays_of_tables() {
+        for text in [
+            "terms = \"x\"\n",
+            "[terms]\npreferred = \"A\"\nvariants = []\n",
+            "acronyms = \"RAG\"\n",
+            "[acronyms]\nname = \"RAG\"\nexpansion = \"x\"\n",
+        ] {
+            assert!(Config::parse(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn config_dictionary_fr_4_duplicate_terms() {
+        let cases = [
+            (
+                "[[terms]]\npreferred = \"サーバー\"\nvariants = [\"サーバ\"]\n[[terms]]\npreferred = \"サーバ\"\nvariants = []\n",
+                "duplicate term 'サーバ'",
+            ),
+            (
+                "[[terms]]\npreferred = \"A\"\nvariants = [\"a\", \"a\"]\n",
+                "duplicate term 'a'",
+            ),
+            (
+                "[[terms]]\npreferred = \"A\"\nvariants = [\"A\"]\n",
+                "duplicate term 'A'",
+            ),
+            (
+                "[[terms]]\npreferred = \"A\"\nvariants = [\"a\"]\n[[terms]]\npreferred = \"A\"\nvariants = [\"b\"]\n",
+                "duplicate term 'A'",
+            ),
+            (
+                "[[terms]]\npreferred = \"A\"\nvariants = [\"x\"]\n[[terms]]\npreferred = \"B\"\nvariants = [\"x\"]\n",
+                "duplicate term 'x'",
+            ),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(detail(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn config_dictionary_fr_4_terms_differing_only_in_case_are_not_duplicates() {
+        let config =
+            Config::parse("[[terms]]\npreferred = \"GitHub\"\nvariants = [\"Github\"]\n").unwrap();
+        assert_eq!(config.terms, [term("GitHub", &["Github"])]);
+    }
+
+    #[test]
+    fn config_dictionary_fr_4_empty_term() {
+        assert_eq!(
+            detail("[[terms]]\npreferred = \"A\"\nvariants = [\"\"]\n"),
+            "empty term"
+        );
+        assert_eq!(
+            detail("[[terms]]\npreferred = \"\"\nvariants = []\n"),
+            "empty term"
+        );
+    }
+
+    #[test]
+    fn config_dictionary_fr_5_accepts_names_that_are_acronyms() {
+        for name in ["AB", "RAG", "H2O", "AB12", "ABCDEFGHIJ"] {
+            let config = Config::parse(&one_acronym(name, "x")).unwrap();
+            assert_eq!(config.acronyms, [acronym(name, "x")], "{name}");
+        }
+    }
+
+    #[test]
+    fn config_dictionary_fr_5_rejects_names_that_are_not_acronyms() {
+        for name in [
+            "R",
+            "Rag",
+            "rag",
+            "X11",
+            "2FA",
+            "ABCDEFGHIJK",
+            "",
+            "RA G",
+            "ＲＡＧ",
+            "U.S.",
+        ] {
+            assert_eq!(
+                detail(&one_acronym(name, "x")),
+                format!("invalid acronym '{name}'")
+            );
+        }
+    }
+
+    #[test]
+    fn config_dictionary_fr_5_rejects_empty_expansion() {
+        for expansion in ["", " ", "\\t \\n"] {
+            assert_eq!(
+                detail(&one_acronym("RAG", expansion)),
+                "empty expansion for 'RAG'",
+                "{expansion:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn config_dictionary_fr_5_rejects_duplicate_acronym() {
+        let text = format!("{}{}", one_acronym("RAG", "a"), one_acronym("RAG", "b"));
+        assert_eq!(detail(&text), "duplicate acronym 'RAG'");
+    }
+
+    #[test]
+    fn config_dictionary_fr_5_reports_the_first_problem_in_file_order() {
+        let cases = [
+            (
+                [("RAG", "a"), ("Rag", "b"), ("RAG", "c")],
+                "invalid acronym 'Rag'",
+            ),
+            (
+                [("AST", " "), ("R", "x"), ("AST", "y")],
+                "empty expansion for 'AST'",
+            ),
+            (
+                [("AST", "x"), ("AST", "y"), ("R", "z")],
+                "duplicate acronym 'AST'",
+            ),
+        ];
+        for (entries, expected) in cases {
+            let text: String = entries
+                .iter()
+                .map(|(name, expansion)| one_acronym(name, expansion))
+                .collect();
+            assert_eq!(detail(&text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn config_dictionary_fr_6_word_lint_dictionary_is_an_unknown_key() {
+        assert_eq!(
+            detail("[rules.word-lint]\ndictionary = \"dict.toml\"\n"),
+            "unknown key 'rules.word-lint.dictionary'"
+        );
+    }
+
+    #[test]
+    fn c_26_other_top_level_keys_are_still_unknown() {
+        assert_eq!(detail("x = 1\n"), "unknown key 'x'");
+        assert_eq!(
+            detail("[[dictionary]]\nx = 1\n"),
+            "unknown key 'dictionary'"
+        );
+    }
+
+    // ---- config-dictionary: preset dictionary (FR-7 to FR-10) ----
+
+    #[test]
+    fn ac_12_fr_7_fr_8_fr_10_preset_dictionary_is_a_valid_config_of_3000_terms() {
+        let config = Config::parse(PRESETS).unwrap();
+        assert!(config.acronyms.is_empty());
+        assert!(
+            config.terms.len() >= 3000,
+            "only {} preset terms",
+            config.terms.len()
+        );
+        let without_variant: Vec<&str> = config
+            .terms
+            .iter()
+            .filter(|term| term.variants.is_empty())
+            .map(|term| term.preferred.as_str())
+            .collect();
+        assert!(without_variant.is_empty(), "{without_variant:?}");
+    }
+
+    #[test]
+    fn fr_7_preset_terms_are_the_terms_of_the_preset_text_in_order() {
+        assert_eq!(preset_terms(), Config::parse(PRESETS).unwrap().terms);
+    }
+
+    #[test]
+    fn ac_13_fr_9_preset_dictionary_covers_the_four_groups() {
+        let terms = preset_terms();
+        for (preferred, variant) in [
+            ("サーバー", "サーバ"),
+            ("できる", "出来る"),
+            ("color", "colour"),
+            ("GitHub", "Github"),
+        ] {
+            let term = terms.iter().find(|term| term.preferred == preferred);
+            let term = term.unwrap_or_else(|| panic!("no preset term {preferred}"));
+            assert!(
+                term.variants.iter().any(|v| v == variant),
+                "{preferred}: {:?}",
+                term.variants
+            );
+        }
     }
 }

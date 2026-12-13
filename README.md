@@ -13,7 +13,7 @@ Typical problems are broken structure, badly sized sections and token-wasting ma
 - Files are linted in parallel. Output order is always the same as in a sequential run.
 - Each rule can be configured in a TOML file (`md-lint.toml`).
 - Optional TODO output: writes all findings to a Markdown task list.
-- A terminal UI for editing the configuration and the dictionary (terms and acronyms) and for running lint.
+- A terminal UI for editing the configuration, including its dictionary of terms and acronyms, and for running lint.
 
 ## Installation
 
@@ -113,7 +113,7 @@ Every rule is enabled by default.
 | `sentence-complexity` | Too many commas or double negation. A distant subject and predicate, chained passives or chained の modifiers. |
 | `sentence-lint` | Sentences that are too long: characters for Japanese, words for English. |
 | `syntax-lint` | Constructs that CommonMark 0.31.2 reads differently from what the writer most likely meant. |
-| `word-lint` | Variant spellings of terms defined in a user dictionary (for example サーバ instead of サーバー). |
+| `word-lint` | Variant spellings of the terms in the configuration file (for example サーバ instead of サーバー). |
 
 The full requirements of each rule, including its options and defaults, are in [`specs/<rule-id>/requirement.md`](specs/index.md).
 
@@ -138,16 +138,13 @@ enabled = false
 
 [rules.secret-pattern]
 severity = "error"
-
-[rules.word-lint]
-dictionary = "dict.toml"
 ```
 
 An unknown rule, an unknown key or a value of the wrong type is an error (exit code 2).
 
 ### Dictionary
 
-The dictionary is a TOML file named by the `dictionary` option of `word-lint`. Its path is relative to the directory of the configuration file. It holds terms (`[[terms]]`) and acronyms (`[[acronyms]]`); both are optional.
+The dictionary lives in the configuration file, next to the `[rules.<rule-id>]` tables: terms (`[[terms]]`) and acronyms (`[[acronyms]]`), both optional. There is no separate dictionary file.
 
 ```toml
 [[terms]]
@@ -163,11 +160,13 @@ name = "RAG"
 expansion = "Retrieval-Augmented Generation"
 ```
 
-`word-lint` reports each use of a variant, for example `'サーバ' should be 'サーバー'`. Matching is case-sensitive. Each term string can appear only once in the whole dictionary. Without a dictionary, `word-lint` reports nothing.
+`word-lint` reports each use of a variant, for example `'サーバ' should be 'サーバー'`. Matching is case-sensitive. Each term string can appear only once across all terms, and none may be empty. Without terms, `word-lint` reports nothing.
 
-`acronym-definition` does not ask for a definition of the acronyms listed under `[[acronyms]]`. These add to its built-in list (`API`, `JSON`, `URL` and others). The rule has no options of its own. It reads the dictionary even when `word-lint` is disabled or not selected with `--rule`. Each `name` must be 2 to 10 uppercase ASCII letters and digits, start with a letter and contain at least two letters. Each name can appear only once, and `expansion` must not be empty.
+`acronym-definition` does not ask for a definition of the acronyms listed under `[[acronyms]]`. These add to its built-in list (`API`, `JSON`, `URL` and others). The rule has no options of its own. Each `name` must be 2 to 10 uppercase ASCII letters and digits, start with a letter and contain at least two letters. Each name can appear only once, and `expansion` must not be empty.
 
-A dictionary that is missing or invalid is an error (exit code 2).
+An invalid term or acronym makes the configuration invalid (exit code 2).
+
+md-lint ships a preset dictionary of common terms: katakana words with a final long vowel (`サーバー`), kana and kanji spellings used in technical writing (`できる`), US English spellings (`color`) and the official casing of technology names (`GitHub`). The terminal UI writes it into a new configuration file and can add it to an existing one with `p`.
 
 ## TODO output
 
@@ -184,12 +183,12 @@ With `--todo` or `--todo-file`, md-lint also writes the findings as a Markdown t
 
 ## Terminal UI
 
-`md-lint --tui [PATH]...` opens an interactive mode. It needs a terminal of at least 80×24 and cannot be combined with `--rule`, `--todo` or `--todo-file`. If the configuration or dictionary file does not exist yet, it is created when you save.
+`md-lint --tui [PATH]...` opens an interactive mode. It needs a terminal of at least 80×24 and cannot be combined with `--rule`, `--todo` or `--todo-file`. If the configuration file does not exist yet, the TUI starts with the preset terms and creates the file when you save.
 
 | Tab | Keys |
 |---|---|
 | `[1] Rules` | `Up`/`Down` select a rule, `Space` toggles it, `s` cycles its severity through `default`, `error` and `warning`. `Enter` moves to its options, where `Enter` edits an option, `x` resets it to the default and `Esc` goes back. |
-| `[2] Dictionary` | The terms box is on the left and the acronyms box on the right. `h`/`Left` and `l`/`Right` switch between them. In the focused box, `a` adds an entry, `e` edits the selected entry and `d` deletes it. Separate variants with `,` or `、`. |
+| `[2] Dictionary` | The terms box is on the left and the acronyms box on the right. `h`/`Left` and `l`/`Right` switch between them. In the focused box, `a` adds an entry, `e` edits the selected entry and `d` deletes it. Separate variants with `,` or `、`. `p` adds the preset terms that share no spelling with the existing terms. |
 | `[3] Lint` | `r` lints the given paths with the current settings, saved or not. `Up`/`Down` scroll the results. `t` writes the results to `todo.md`. |
 
 Global keys: `1`, `2`, `3`, `Tab` and `Shift+Tab` switch tabs. `Ctrl+S` saves. `Esc` closes an input. `q` or `Ctrl+C` quits; with unsaved changes, md-lint asks whether to save first. Saving keeps the comments and key order of the configuration file.

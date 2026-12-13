@@ -12,7 +12,7 @@
 # An unknown rule, an unknown key or a value of the wrong type is an error (exit code 2).
 
 # Acronyms such as "RAG" must be spelled out at first use.
-# Known acronyms come from a built-in list and from [[acronyms]] in the dictionary file.
+# Known acronyms come from a built-in list and from [[acronyms]] at the end of this file.
 # No options of its own.
 [rules.acronym-definition]
 enabled = true
@@ -132,8 +132,31 @@ max_words = 30
 [rules.syntax-lint]
 enabled = true
 
-# Inconsistent wording, using the [[terms]] of the dictionary.
+# Inconsistent wording, using the [[terms]] below. No options of its own.
 [rules.word-lint]
 enabled = true
-# Dictionary file, relative to this file. No default: without it, word-lint reports nothing.
-dictionary = "md-lint.dict.toml"
+
+# Dictionary. Both sections are optional. Each term or acronym string can appear
+# only once in the whole file. The TUI (md-lint --tui) can add about 3000 preset
+# terms: press `p` in its Dictionary tab.
+
+# Terms: word-lint reports every use of a variant, as "'<variant>' should be '<preferred>'".
+# Matching is case-sensitive.
+#
+#   preferred = the spelling to use (string)
+#   variants  = spellings to report (array of strings)
+[[terms]]
+preferred = "うんち"
+variants = ["うんこ"]
+
+# Acronyms: acronym-definition treats these as known and does not ask for a definition.
+# They add to the built-in list (API, JSON, URL, ...).
+#
+#   name      = 2 to 10 uppercase ASCII letters and digits, starting with a letter,
+#               with at least two letters (string)
+#   expansion = what it stands for; must not be empty (string)
+#
+# Example:
+# [[acronyms]]
+# name = "RAG"
+# expansion = "Retrieval-Augmented Generation"

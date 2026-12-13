@@ -1,4 +1,4 @@
-//! In-place edits of the configuration and dictionary documents, so that saving keeps
+//! In-place edits of the configuration document, so that saving keeps
 //! comments, key order and untouched keys (spec `tui` FR-34).
 
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, TableLike, Value};
@@ -120,6 +120,24 @@ pub(super) fn put_entry<T: Entry>(
     }
 }
 
+/// Puts, in a file the TUI creates, the `[rules.<rule-id>]` tables first, then the
+/// `[[terms]]`, then the `[[acronyms]]` (FR-60). `terms` are written when `doc` does not
+/// hold them yet: the untouched preset terms of FR-66.
+///
+/// Tables built by `toml_edit` have no position and are written in key order, so moving
+/// a key to the end moves its tables to the end.
+pub(super) fn order_created(doc: &mut DocumentMut, terms: &[Term]) {
+    if doc.get(Term::KEY).is_none() && !terms.is_empty() {
+        let tables = terms.iter().map(table_of).collect();
+        doc.insert(Term::KEY, Item::ArrayOfTables(tables));
+    }
+    for key in [Term::KEY, Acronym::KEY] {
+        if let Some(item) = doc.remove(key) {
+            doc.insert(key, item);
+        }
+    }
+}
+
 /// Removes entry `index` from the dictionary. `entries` is the list of that kind before
 /// the edit.
 pub(super) fn remove_entry<T: Entry>(doc: &mut DocumentMut, entries: &[T], index: usize) {
@@ -131,7 +149,12 @@ pub(super) fn remove_entry<T: Entry>(doc: &mut DocumentMut, entries: &[T], index
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::word_lint::{parse_acronyms, parse_dictionary};
+    use crate::config::Config;
+
+    /// The `[[terms]]` of `text` read as a configuration (config-dictionary FR-1).
+    fn parse_terms(text: &str) -> Vec<Term> {
+        Config::parse(text).unwrap().terms
+    }
 
     fn term(preferred: &str, variants: &[&str]) -> Term {
         Term {
@@ -171,7 +194,7 @@ mod tests {
     fn fr_34_term_edits_keep_comments_of_other_terms() {
         let text = "# top\n[[terms]]\npreferred = \"A\" # a\nvariants = [\"a\"]\n\n[[terms]]\npreferred = \"B\"\nvariants = []\n";
         let mut doc: DocumentMut = text.parse().unwrap();
-        let mut terms = parse_dictionary(text).unwrap();
+        let mut terms = parse_terms(text);
         put_entry(&mut doc, &terms, Some(1), &term("B", &["b"]));
         terms[1] = term("B", &["b"]);
         assert_eq!(
@@ -189,10 +212,10 @@ mod tests {
     fn inline_terms_are_rewritten_as_tables() {
         let text = "terms = [{ preferred = \"A\", variants = [\"a\"] }]\n";
         let mut doc: DocumentMut = text.parse().unwrap();
-        let terms = parse_dictionary(text).unwrap();
+        let terms = parse_terms(text);
         put_entry(&mut doc, &terms, None, &term("B", &[]));
         assert_eq!(
-            parse_dictionary(&doc.to_string()).unwrap(),
+            parse_terms(&doc.to_string()),
             [term("A", &["a"]), term("B", &[])]
         );
     }
@@ -208,7 +231,7 @@ mod tests {
             "{saved}"
         );
         assert!(saved.contains("name = \"RAG\" # r"), "{saved}");
-        assert_eq!(parse_dictionary(&saved).unwrap(), [term("A", &[])]);
-        assert_eq!(parse_acronyms(&saved).unwrap().len(), 1);
+        assert_eq!(parse_terms(&saved), [term("A", &[])]);
+        assert_eq!(Config::parse(&saved).unwrap().acronyms.len(), 1);
     }
 }

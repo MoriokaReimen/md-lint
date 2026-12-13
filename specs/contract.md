@@ -47,7 +47,7 @@ Rules shared by every feature: how md-lint is invoked, how findings are printed,
 ### Configuration
 - C-24: `--config <FILE>` names the configuration file. Without it, `md-lint.toml` in the current directory is used if it exists. Otherwise every rule uses its defaults.
 - C-25: A `--config` file that does not exist prints `md-lint: <file>: No such file or directory` to stderr and exits with code 2 without linting.
-- C-26: Each rule is configured in a table `[rules.<rule-id>]`. Every rule accepts `enabled` (boolean, default `true`) and `severity` (`"error"` or `"warning"`; when set, it replaces the severity of every finding of that rule). Rule-specific keys are defined in each feature spec.
+- C-26: Each rule is configured in a table `[rules.<rule-id>]`. Every rule accepts `enabled` (boolean, default `true`) and `severity` (`"error"` or `"warning"`; when set, it replaces the severity of every finding of that rule). Rule-specific keys are defined in each feature spec. Besides `rules`, the only top-level keys are the dictionary tables `[[terms]]` and `[[acronyms]]` (spec [config-dictionary](config-dictionary/requirement.md)).
 - C-27: A configuration that is not valid TOML, names an unknown rule, has an unknown key, or has a value of the wrong type prints `md-lint: <file>: invalid config: <detail>` to stderr and exits with code 2 without linting. For an unknown rule `<detail>` is `unknown rule '<rule-id>'`; for an unknown key it is `unknown key '<dotted.key>'`.
 - C-28: `--rule` (C-11) runs a rule even when the configuration sets `enabled = false` for it.
 

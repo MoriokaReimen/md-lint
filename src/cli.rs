@@ -127,7 +127,7 @@ fn tui_conflict(args: impl Iterator<Item = String>) -> Option<String> {
 /// after the user quits.
 ///
 /// # Errors
-/// Returns the message of FR-3, of an invalid configuration or dictionary (FR-6), of
+/// Returns the message of FR-3, of an invalid configuration (FR-6), of
 /// FR-2, or of a terminal I/O failure, in that order of checks.
 fn run_tui(args: Args) -> Result<ExitCode, String> {
     if !args.rules.is_empty() || args.todo || args.todo_file.is_some() {
