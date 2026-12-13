@@ -778,7 +778,7 @@ impl App {
         };
     }
 
-    /// Saves the configuration (FR-32 to FR-35, FR-60, FR-66). Returns whether it was
+    /// Saves the configuration (FR-32 to FR-35, FR-60, FR-66, FR-70). Returns whether it was
     /// written; the status line says what happened.
     fn save(&mut self) -> bool {
         let mut doc = self.doc.clone();
@@ -786,7 +786,8 @@ impl App {
             edit::order_created(&mut doc, &self.terms);
         }
         let file = &self.config_file;
-        if let Err(message) = write(&self.dir.join(file), file, &doc.to_string()) {
+        let text = edit::with_header(&doc.to_string());
+        if let Err(message) = write(&self.dir.join(file), file, &text) {
             self.status = message;
             return false;
         }
@@ -863,7 +864,16 @@ mod tests {
     const A_BAD: &str = "# A\n### B\n";
     const A_FINDING: &str = "a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]";
     const DICT_A: &str = "[[terms]]\npreferred = \"A\"\nvariants = [\"a\"]\n";
+    /// `<config header>` of the acceptance criteria (FR-70).
+    const CONFIG_HEADER: &str = "# md-lint configuration file, written by md-lint --tui.\n# Each [rules.<rule-id>] table configures one rule. A key that is not set uses its default.\n# [[terms]]: word-lint reports each variant and suggests the preferred term.\n# [[acronyms]]: acronym-definition treats each name as defined, with its expansion.\n\n";
+    /// The body of the configuration saved by AC-7, AC-25 and AC-27 (FR-72, FR-73).
+    const ACRONYM_DISABLED: &str = "# Acronyms such as RAG must be spelled out at first use. Known acronyms come from a built-in list and the [[acronyms]] of the configuration.\n[rules.acronym-definition]\n# Whether the rule runs (true or false).\nenabled = false\n";
     const DICT_TITLE: &str = "Dictionary: md-lint.toml";
+
+    /// `<config header>` followed by `body`.
+    fn config_text(body: &str) -> String {
+        format!("{CONFIG_HEADER}{body}")
+    }
 
     /// A temporary directory unique to one test; removed on drop.
     struct Tmp(PathBuf);
@@ -1077,10 +1087,7 @@ mod tests {
         ctrl(&mut app, 's');
         let saved = tmp.read("conf/x.toml").unwrap_or_default();
         // FR-60: in a file the TUI creates, the rule tables come before the `[[terms]]`.
-        assert!(
-            saved.starts_with("[rules.acronym-definition]\nenabled = false\n"),
-            "{saved}"
-        );
+        assert!(saved.starts_with(&config_text(ACRONYM_DISABLED)), "{saved}");
         assert_eq!(
             tmp.config("conf/x.toml").terms,
             crate::config::preset_terms()
@@ -1189,7 +1196,7 @@ mod tests {
         assert!(!app.is_running());
         assert_eq!(
             tmp.read("md-lint.toml").as_deref(),
-            Some("[rules.acronym-definition]\nenabled = false\n")
+            Some(config_text(ACRONYM_DISABLED).as_str())
         );
     }
 
@@ -1255,14 +1262,14 @@ mod tests {
     }
 
     #[test]
-    fn ac_7_fr_16_fr_32_save_writes_the_config() {
+    fn ac_7_fr_16_fr_32_fr_70_fr_72_fr_73_save_writes_the_config() {
         let tmp = Tmp::new("ac_7");
         let mut app = tmp.empty_app(&[]);
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         assert_eq!(
             tmp.read("md-lint.toml").as_deref(),
-            Some("[rules.acronym-definition]\nenabled = false\n")
+            Some(config_text(ACRONYM_DISABLED).as_str())
         );
         assert!(
             status(&app).contains("saved md-lint.toml"),
@@ -1273,7 +1280,7 @@ mod tests {
     }
 
     #[test]
-    fn ac_8_fr_18_fr_19_fr_20_fr_32_edit_an_option() {
+    fn ac_8_fr_18_fr_19_fr_20_fr_32_fr_72_fr_73_edit_an_option() {
         let tmp = Tmp::new("ac_8");
         let mut app = tmp.empty_app(&[]);
         select_rule(&mut app, "section-size");
@@ -1290,7 +1297,7 @@ mod tests {
         assert!(!shows(&app, "max_tokens = 2000  (default)"));
         assert_eq!(
             tmp.read("md-lint.toml").as_deref(),
-            Some("[rules.section-size]\nmax_tokens = 2000\n")
+            Some(config_text("# Sections that are too long or too short.\n[rules.section-size]\n# Most estimated tokens allowed in a section body.\nmax_tokens = 2000\n").as_str())
         );
     }
 
@@ -1375,7 +1382,7 @@ mod tests {
     }
 
     #[test]
-    fn ac_10_fr_19_fr_34_reset_removes_the_key_and_the_empty_table() {
+    fn ac_10_fr_19_fr_34_fr_71_reset_removes_the_key_and_the_empty_table() {
         let tmp = Tmp::new("ac_10");
         tmp.write(
             "md-lint.toml",
@@ -1391,12 +1398,12 @@ mod tests {
         ctrl(&mut app, 's');
         assert_eq!(
             tmp.read("md-lint.toml").as_deref(),
-            Some("[rules.markup-noise]\nmax_blank_lines = 1 # keep\n")
+            Some(config_text("[rules.markup-noise]\nmax_blank_lines = 1 # keep\n").as_str())
         );
     }
 
     #[test]
-    fn fr_34_save_keeps_comments_and_untouched_keys() {
+    fn fr_34_fr_71_save_keeps_comments_and_untouched_keys() {
         let tmp = Tmp::new("fr_34");
         let config = "# top\n[rules.markup-noise]\nmax_blank_lines = 1 # keep\n\n[rules.section-size]\nmin_lines = 4\nmax_tokens = 2000\n";
         tmp.write("md-lint.toml", config);
@@ -1405,7 +1412,10 @@ mod tests {
         press(&mut app, KeyCode::Char(' '));
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
-        assert_eq!(tmp.read("md-lint.toml").as_deref(), Some(config));
+        assert_eq!(
+            tmp.read("md-lint.toml").as_deref(),
+            Some(config_text(config).as_str())
+        );
     }
 
     #[test]
@@ -1425,7 +1435,7 @@ mod tests {
     // --- Dictionary tab (FR-22 to FR-26) ---
 
     #[test]
-    fn ac_12_fr_22_fr_23_fr_32_add_a_term_and_save() {
+    fn ac_12_fr_22_fr_23_fr_32_fr_70_add_a_term_and_save() {
         let tmp = Tmp::new("ac_12");
         let mut app = tmp.empty_app(&[]);
         ch(&mut app, '2');
@@ -1443,7 +1453,12 @@ mod tests {
         ctrl(&mut app, 's');
         assert_eq!(
             tmp.read("md-lint.toml").as_deref(),
-            Some("[[terms]]\npreferred = \"サーバー\"\nvariants = [\"サーバ\", \"server\"]\n")
+            Some(
+                config_text(
+                    "[[terms]]\npreferred = \"サーバー\"\nvariants = [\"サーバ\", \"server\"]\n"
+                )
+                .as_str()
+            )
         );
         assert_eq!(tmp.read("md-lint.dict.toml"), None);
         let status = status(&app);
@@ -1895,7 +1910,7 @@ mod tests {
     }
 
     #[test]
-    fn ac_25_fr_41_fr_42_w_saves_and_q_quits() {
+    fn ac_25_fr_41_fr_42_fr_70_w_saves_and_q_quits() {
         let tmp = Tmp::new("ac_25");
         let mut app = tmp.empty_app(&[]);
         press(&mut app, KeyCode::Char(' '));
@@ -1905,7 +1920,7 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         assert_eq!(
             tmp.read("md-lint.toml").as_deref(),
-            Some("[rules.acronym-definition]\nenabled = false\n")
+            Some(config_text(ACRONYM_DISABLED).as_str())
         );
         assert!(
             status(&app).contains("saved md-lint.toml"),
@@ -1946,7 +1961,7 @@ mod tests {
     }
 
     #[test]
-    fn ac_27_fr_42_wq_saves_and_quits() {
+    fn ac_27_fr_42_fr_70_wq_saves_and_quits() {
         let tmp = Tmp::new("ac_27");
         let mut app = tmp.empty_app(&[]);
         press(&mut app, KeyCode::Char(' '));
@@ -1954,7 +1969,7 @@ mod tests {
         assert!(!app.is_running());
         assert_eq!(
             tmp.read("md-lint.toml").as_deref(),
-            Some("[rules.acronym-definition]\nenabled = false\n")
+            Some(config_text(ACRONYM_DISABLED).as_str())
         );
     }
 
@@ -1979,7 +1994,7 @@ mod tests {
         assert!(!app.is_running());
         assert_eq!(
             tmp.read("md-lint.toml").as_deref(),
-            Some("[rules.acronym-definition]\nenabled = false\n")
+            Some(config_text(ACRONYM_DISABLED).as_str())
         );
     }
 
@@ -2194,12 +2209,17 @@ mod tests {
     }
 
     #[test]
-    fn ac_34_fr_54_fr_55_fr_56_fr_60_add_an_acronym_and_save() {
+    fn ac_34_fr_54_fr_55_fr_56_fr_60_fr_70_add_an_acronym_and_save() {
         let tmp = Tmp::new("ac_34");
         let app = ac_34_steps(&tmp);
         assert_eq!(
             tmp.read("md-lint.toml").as_deref(),
-            Some("[[acronyms]]\nname = \"RAG\"\nexpansion = \"Retrieval-Augmented Generation\"\n")
+            Some(
+                config_text(
+                    "[[acronyms]]\nname = \"RAG\"\nexpansion = \"Retrieval-Augmented Generation\"\n"
+                )
+                .as_str()
+            )
         );
         assert_eq!(tmp.read("md-lint.dict.toml"), None);
         assert_status(&app, "saved md-lint.toml");
@@ -2306,7 +2326,10 @@ mod tests {
         ctrl(&mut app, 's');
         assert_eq!(
             tmp.read("md-lint.toml").as_deref(),
-            Some("[[acronyms]]\nname = \"AST\"\nexpansion = \"abstract syntax tree\"\n")
+            Some(
+                config_text("[[acronyms]]\nname = \"AST\"\nexpansion = \"abstract syntax tree\"\n")
+                    .as_str()
+            )
         );
     }
 
@@ -2364,10 +2387,10 @@ mod tests {
             .rfind("[[terms]]")
             .unwrap_or_else(|| panic!("{saved}"));
         let first_acronym = saved
-            .find("[[acronyms]]")
+            .find("\n[[acronyms]]")
             .unwrap_or_else(|| panic!("{saved}"));
         assert!(last_term < first_acronym, "{saved}");
-        assert!(saved.starts_with(DICT_A), "{saved}");
+        assert!(saved.starts_with(&config_text(DICT_A)), "{saved}");
         let config = tmp.config("md-lint.toml");
         assert_eq!(
             config
@@ -2570,6 +2593,66 @@ mod tests {
         assert_shows(&app, "Example: similarity = 0.8");
     }
 
+    // --- Comments in saved files (FR-70 to FR-73) ---
+
+    #[test]
+    fn ac_47_fr_71_fr_73_fr_34_severity_key_gets_a_comment_and_loses_it_on_reset() {
+        let tmp = Tmp::new("ac_47");
+        let config = "# mine\n[rules.section-size]\nmax_tokens = 5 # keep\n";
+        tmp.write("md-lint.toml", config);
+        let mut app = tmp.app(&[]);
+        select_rule(&mut app, "section-size");
+        ch(&mut app, 's');
+        ctrl(&mut app, 's');
+        assert_eq!(
+            tmp.read("md-lint.toml").as_deref(),
+            Some(
+                config_text(&format!(
+                    "{config}# Severity of every finding of this rule (\"error\" or \"warning\").\nseverity = \"error\"\n"
+                ))
+                .as_str()
+            )
+        );
+        ch(&mut app, 's');
+        ch(&mut app, 's');
+        ctrl(&mut app, 's');
+        assert_eq!(
+            tmp.read("md-lint.toml").as_deref(),
+            Some(config_text(config).as_str())
+        );
+    }
+
+    #[test]
+    fn ac_48_fr_71_fr_72_new_table_after_an_existing_header() {
+        let tmp = Tmp::new("ac_48");
+        let config = config_text("[rules.markup-noise]\nmax_blank_lines = 1\n");
+        tmp.write("md-lint.toml", &config);
+        let mut app = tmp.app(&[]);
+        press(&mut app, KeyCode::Char(' '));
+        ctrl(&mut app, 's');
+        assert_eq!(
+            tmp.read("md-lint.toml"),
+            Some(format!("{config}\n{ACRONYM_DISABLED}"))
+        );
+    }
+
+    #[test]
+    fn ac_49_fr_73_key_added_to_an_inline_table_gets_no_comment() {
+        let tmp = Tmp::new("ac_49");
+        tmp.write("md-lint.toml", "rules.word-lint = { enabled = false }\n");
+        let mut app = tmp.app(&[]);
+        select_rule(&mut app, "word-lint");
+        ch(&mut app, 's');
+        ctrl(&mut app, 's');
+        assert_eq!(
+            tmp.read("md-lint.toml").as_deref(),
+            Some(
+                config_text("rules.word-lint = { enabled = false, severity = \"error\" }\n")
+                    .as_str()
+            )
+        );
+    }
+
     // --- Preset terms (FR-66 to FR-69) ---
 
     /// Whether `term` holds `text` as its preferred term or a variant (FR-69).
@@ -2578,7 +2661,7 @@ mod tests {
     }
 
     #[test]
-    fn ac_42_fr_4_fr_66_fr_60_new_config_starts_with_the_preset_terms() {
+    fn ac_42_fr_4_fr_66_fr_60_fr_70_new_config_starts_with_the_preset_terms() {
         let tmp = Tmp::new("ac_42");
         let mut app = tmp.app(&[]);
         ch(&mut app, '2');
@@ -2591,6 +2674,7 @@ mod tests {
         assert_eq!(config.terms, crate::config::preset_terms());
         assert!(!config.rules["acronym-definition"].enabled);
         let saved = tmp.read("md-lint.toml").unwrap();
+        assert!(saved.starts_with(CONFIG_HEADER), "{saved}");
         let line = |text: &str| saved.lines().position(|line| line == text);
         let rule = line("[rules.acronym-definition]");
         let terms = line("[[terms]]");
