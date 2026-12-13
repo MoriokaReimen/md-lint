@@ -184,13 +184,13 @@ With `--todo` or `--todo-file`, md-lint also writes the findings as a Markdown t
 
 ## Terminal UI
 
-`md-lint --tui [PATH]...` opens an interactive mode. It needs a terminal of at least 80×24 and cannot be combined with `--rule`, `--todo` or `--todo-file`. If the configuration file does not exist yet, the TUI starts with the preset terms and creates the file when you save.
+`md-lint --tui [PATH]...` opens an interactive mode on the Lint tab. It needs a terminal of at least 80×24 and cannot be combined with `--rule`, `--todo` or `--todo-file`. If the configuration file does not exist yet, the TUI starts with the preset terms and creates the file when you save.
 
 | Tab | Keys |
 |---|---|
-| `[1] Rules` | `Up`/`Down` select a rule, `Space` toggles it, `s` cycles its severity through `default`, `error` and `warning`. `Enter` moves to its options, where `Enter` edits an option, `x` resets it to the default and `Esc` goes back. |
+| `[1] Lint` | `r` lints the given paths with the current settings, saved or not. `Up`/`Down` scroll the results. `t` writes the results to `todo.md`. |
 | `[2] Dictionary` | The terms box is on the left and the acronyms box on the right. `h`/`Left` and `l`/`Right` switch between them. In the focused box, `a` adds an entry, `e` edits the selected entry and `d` deletes it. Separate variants with `,` or `、`. `p` adds the preset terms that share no spelling with the existing terms. |
-| `[3] Lint` | `r` lints the given paths with the current settings, saved or not. `Up`/`Down` scroll the results. `t` writes the results to `todo.md`. |
+| `[3] Config` | `Up`/`Down` select a rule, `Space` toggles it, `s` cycles its severity through `default`, `error` and `warning`. `Enter` moves to its options, where `Enter` edits an option, `x` resets it to the default and `Esc` goes back. |
 
 Global keys: `1`, `2`, `3`, `Tab` and `Shift+Tab` switch tabs. `Ctrl+S` saves. `Esc` closes an input. `q` or `Ctrl+C` quits; with unsaved changes, md-lint asks whether to save first. Saving keeps the comments and key order of the configuration file.
 

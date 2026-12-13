@@ -15,7 +15,7 @@ use crate::rules;
 use crate::runner::Outcome;
 
 /// The labels of the tab bar (FR-9), joined by two spaces.
-const TABS: [&str; 3] = ["[1] Rules", "[2] Dictionary", "[3] Lint"];
+const TABS: [&str; 3] = ["[1] Lint", "[2] Dictionary", "[3] Config"];
 
 /// The lines of the `Keys` popup (FR-51).
 const HELP: [&str; 17] = [
@@ -53,9 +53,9 @@ pub(super) fn draw(app: &App, frame: &mut Frame) {
         Layout::vertical([line, Constraint::Min(0), line, line]).areas(area);
     frame.render_widget(tab_bar(app), bar);
     match app.tab {
-        0 => rules_tab(app, frame, body),
+        0 => lint_tab(app, frame, body),
         1 => dictionary_tab(app, frame, body),
-        _ => lint_tab(app, frame, body),
+        _ => config_tab(app, frame, body),
     }
     frame.render_widget(Paragraph::new(hint_line(app)), hint);
     frame.render_widget(Paragraph::new(app.status.as_str()), status);
@@ -90,10 +90,10 @@ fn hint_line(app: &App) -> String {
         (Modal::Input(_) | Modal::Quit | Modal::Delete | Modal::Presets, ..) => {
             "Enter apply  Esc cancel"
         }
-        (_, 0, None) => "j/k move  Space toggle  s severity  l/Enter options  ? help  q quit",
-        (_, 0, Some(_)) => "j/k move  i/Enter edit  x reset  h/Esc back  ? help",
+        (_, 0, _) => "j/k scroll  r run  f files  t todo.md  ? help  q quit",
         (_, 1, _) => "j/k move  h/l box  a add  e edit  d delete  p presets  ? help  q quit",
-        _ => "j/k scroll  r run  f files  t todo.md  ? help  q quit",
+        (_, _, None) => "j/k move  Space toggle  s severity  l/Enter options  ? help  q quit",
+        (_, _, Some(_)) => "j/k move  i/Enter edit  x reset  h/Esc back  ? help",
     };
     text.to_string()
 }
@@ -134,9 +134,9 @@ fn rule_line(app: &App, rule: &dyn rules::Rule) -> Line<'static> {
     Line::from(vec![mark, format!(" {}  ", rule.id()).into(), severity])
 }
 
-/// The Rules tab: the rule list on the left (FR-15), the options of the selected rule
+/// The Config tab: the rule list on the left (FR-15), the options of the selected rule
 /// on the right (FR-18), each in a box (FR-45).
-fn rules_tab(app: &App, frame: &mut Frame, area: Rect) {
+fn config_tab(app: &App, frame: &mut Frame, area: Rect) {
     let [left, right] =
         Layout::horizontal([Constraint::Length(42), Constraint::Min(0)]).areas(area);
     let lines = rules::all().iter().map(|rule| rule_line(app, *rule));

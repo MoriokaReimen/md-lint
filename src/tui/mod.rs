@@ -1,5 +1,5 @@
 //! The interactive terminal mode `md-lint --tui` (spec `tui`): the state of the three tabs
-//! (Rules, Dictionary, Lint), driven by key events and drawn with `ratatui`.
+//! (Lint, Dictionary, Config), driven by key events and drawn with `ratatui`.
 //!
 //! [`App`] never touches the real terminal: the event loop in [`crate::cli`] feeds it key
 //! events and a frame to draw on, so tests drive it with a `TestBackend`.
@@ -100,7 +100,7 @@ pub struct App {
     acronyms: Vec<Acronym>,
     targets: Vec<String>,
     config_changed: bool,
-    /// 0 Rules, 1 Dictionary, 2 Lint.
+    /// 0 Lint, 1 Dictionary, 2 Config.
     tab: usize,
     rule: usize,
     /// The selected option while the selection is in the right pane (FR-19).
@@ -179,8 +179,8 @@ fn motion(index: usize, len: usize, code: KeyCode) -> Option<usize> {
 }
 
 impl App {
-    /// Loads the configuration and returns the TUI in its start state: Rules tab, first rule
-    /// selected, no unsaved changes (spec `tui` FR-1, FR-4, FR-6, FR-66).
+    /// Loads the configuration and returns the TUI in its start state: Lint tab, first rule
+    /// selected, no unsaved changes (spec `tui` FR-1, FR-4, FR-6, FR-66, FR-84).
     ///
     /// - `config`: the `--config` value; `None` means `md-lint.toml` (FR-4).
     /// - `dir`: the current directory. Every relative path (configuration, lint targets,
@@ -239,7 +239,7 @@ impl App {
         self.config_changed
     }
 
-    /// The rule selected in the Rules tab.
+    /// The rule selected in the Config tab.
     fn selected_rule(&self) -> &'static dyn Rule {
         // `rule` only moves through `motion` and `page`, which keeps it below the number of rules.
         rules::all()[self.rule]
@@ -373,11 +373,11 @@ impl App {
         let findings = self.outcome.as_ref().map_or(0, |run| run.findings.len());
         match (&mut self.modal, self.tab, self.option.as_mut()) {
             (Modal::Files(files, selected), ..) => (selected, files.len()),
-            (_, 0, Some(option)) => (option, options),
-            (_, 0, None) => (&mut self.rule, rules::all().len()),
+            (_, 0, _) => (&mut self.scroll, findings),
             (_, 1, _) if self.acronym_focus => (&mut self.acronym, self.acronyms.len()),
             (_, 1, _) => (&mut self.term, self.terms.len()),
-            _ => (&mut self.scroll, findings),
+            (_, _, Some(option)) => (option, options),
+            _ => (&mut self.rule, rules::all().len()),
         }
     }
 
@@ -675,14 +675,14 @@ impl App {
     /// A key for the selected tab.
     fn tab_key(&mut self, code: KeyCode) {
         match self.tab {
-            0 if self.option.is_some() => self.options_key(code),
-            0 => self.rules_key(code),
+            0 => self.lint_key(code),
             1 => self.dictionary_key(code),
-            _ => self.lint_key(code),
+            _ if self.option.is_some() => self.options_key(code),
+            _ => self.rules_key(code),
         }
     }
 
-    /// A key in the left pane of the Rules tab (FR-15 to FR-17, FR-19).
+    /// A key in the left pane of the Config tab (FR-15 to FR-17, FR-19).
     fn rules_key(&mut self, code: KeyCode) {
         match code {
             KeyCode::Char(' ') => self.toggle_enabled(),
@@ -713,7 +713,7 @@ impl App {
         self.set(id, "severity", next.map(|next| next.as_str().into()));
     }
 
-    /// A key in the right pane of the Rules tab (FR-19, FR-20).
+    /// A key in the right pane of the Config tab (FR-19, FR-20).
     fn options_key(&mut self, code: KeyCode) {
         let rule = self.selected_rule();
         let Some(spec) = rule.options().get(self.option.unwrap_or(0)) else {
@@ -920,7 +920,7 @@ mod tests {
     use crate::runner::{self, Settings};
     use crate::todo;
 
-    const TAB_BAR: &str = "[1] Rules  [2] Dictionary  [3] Lint";
+    const TAB_BAR: &str = "[1] Lint  [2] Dictionary  [3] Config";
     const A_BAD: &str = "# A\n### B\n";
     const A_FINDING: &str = "a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]";
     const DICT_A: &str = "[[terms]]\npreferred = \"A\"\nvariants = [\"a\"]\n";
@@ -1096,20 +1096,42 @@ mod tests {
     // --- Start (FR-1, FR-4 to FR-6) ---
 
     #[test]
-    fn ac_4_fr_1_fr_9_fr_27_tab_bar_and_default_target() {
+    fn ac_4_fr_1_fr_9_fr_27_fr_84_tab_bar_and_default_target() {
         let tmp = Tmp::new("ac_4");
-        let mut app = tmp.app(&[]);
-        ch(&mut app, '3');
+        let app = tmp.app(&[]);
         assert!(tab_bar(&app).contains(TAB_BAR), "{}", tab_bar(&app));
         assert_shows(&app, "Targets: .");
         assert!(app.is_running());
     }
 
     #[test]
+    fn fr_84_fr_9_opens_on_the_lint_tab() {
+        let tmp = Tmp::new("fr_84");
+        let app = tmp.app(&[]);
+        assert_shows(&app, "Targets: .");
+        assert!(!shows(&app, "[x] acronym-definition  default"));
+        let tab = cells_of(&app, "[1] Lint", "[1] Lint");
+        let bold_reversed = Modifier::BOLD | Modifier::REVERSED;
+        assert!(
+            tab.iter().all(|cell| cell.modifier.contains(bold_reversed)),
+            "{:?}",
+            tab.iter().map(|cell| cell.modifier).collect::<Vec<_>>()
+        );
+        let config = cells_of(&app, "[3] Config", "[3] Config");
+        assert!(
+            !config
+                .iter()
+                .any(|cell| cell.modifier.contains(Modifier::REVERSED)),
+            "{:?}",
+            config.iter().map(|cell| cell.modifier).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn fr_27_targets_are_separated_by_spaces() {
         let tmp = Tmp::new("fr_27");
         let mut app = tmp.app(&["a.md", "docs"]);
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         assert_shows(&app, "Targets: a.md docs");
     }
 
@@ -1143,6 +1165,7 @@ mod tests {
         let tmp = Tmp::new("fr_4_config");
         std::fs::create_dir(tmp.0.join("conf")).unwrap();
         let mut app = App::new(Some("conf/x.toml"), &tmp.0, Vec::new()).unwrap();
+        ch(&mut app, '3');
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         let saved = tmp.read("conf/x.toml").unwrap_or_default();
@@ -1170,7 +1193,7 @@ mod tests {
         let message = "Terminal too small: need at least 80x24";
         assert!(lines.iter().any(|line| line.contains(message)), "{lines:?}");
         assert!(
-            !lines.iter().any(|line| line.contains("[1] Rules")),
+            !lines.iter().any(|line| line.contains("[1] Lint")),
             "{lines:?}"
         );
     }
@@ -1183,7 +1206,7 @@ mod tests {
         let message = "Terminal too small: need at least 80x24";
         assert!(lines.iter().any(|line| line.contains(message)), "{lines:?}");
         assert!(
-            !lines.iter().any(|line| line.contains("[1] Rules")),
+            !lines.iter().any(|line| line.contains("[1] Lint")),
             "{lines:?}"
         );
     }
@@ -1195,7 +1218,7 @@ mod tests {
         ch(&mut app, '2');
         assert_shows(&app, DICT_TITLE);
         press(&mut app, KeyCode::Tab);
-        assert_shows(&app, "Targets: .");
+        assert_shows(&app, "[x] acronym-definition  default");
         // Shift+Tab as crossterm reports it.
         app.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
         assert_shows(&app, DICT_TITLE);
@@ -1216,12 +1239,15 @@ mod tests {
     fn fr_11_number_keys_switch_tabs_and_q_quits() {
         let tmp = Tmp::new("fr_11");
         let mut app = tmp.app(&[]);
-        assert_shows(&app, "[x] acronym-definition  default");
-        ch(&mut app, '3');
         assert_shows(&app, "Targets: .");
-        ch(&mut app, '1');
+        ch(&mut app, '3');
         assert_shows(&app, "[x] acronym-definition  default");
         assert!(!shows(&app, "Targets: ."));
+        ch(&mut app, '2');
+        assert_shows(&app, DICT_TITLE);
+        ch(&mut app, '1');
+        assert_shows(&app, "Targets: .");
+        assert!(!shows(&app, "[x] acronym-definition  default"));
         ch(&mut app, 'q');
         assert!(!app.is_running());
     }
@@ -1230,6 +1256,7 @@ mod tests {
     fn ac_19_fr_14_fr_9_quit_prompt_with_unsaved_changes() {
         let tmp = Tmp::new("ac_19");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         assert!(!unsaved(&app), "{}", tab_bar(&app));
         press(&mut app, KeyCode::Char(' '));
         assert!(unsaved(&app), "{}", tab_bar(&app));
@@ -1250,6 +1277,7 @@ mod tests {
     fn fr_14_y_saves_and_quits() {
         let tmp = Tmp::new("fr_14_y");
         let mut app = tmp.empty_app(&[]);
+        ch(&mut app, '3');
         press(&mut app, KeyCode::Char(' '));
         ch(&mut app, 'q');
         ch(&mut app, 'y');
@@ -1265,6 +1293,7 @@ mod tests {
         let tmp = Tmp::new("fr_14_fail");
         std::fs::create_dir(tmp.0.join("md-lint.toml")).unwrap();
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         press(&mut app, KeyCode::Char(' '));
         ch(&mut app, 'q');
         ch(&mut app, 'y');
@@ -1276,18 +1305,20 @@ mod tests {
     fn fr_12_ctrl_c_with_unsaved_changes_opens_the_prompt() {
         let tmp = Tmp::new("fr_12");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 'c');
         assert_shows(&app, "Unsaved changes. Save before quitting? (y/n/Esc)");
         assert!(app.is_running());
     }
 
-    // --- Rules tab (FR-15 to FR-21) ---
+    // --- Config tab (FR-15 to FR-21) ---
 
     #[test]
     fn ac_6_fr_15_fr_16_fr_17_rule_list_toggle_and_severity() {
         let tmp = Tmp::new("ac_6");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         assert_shows(&app, "[x] acronym-definition  default");
         press(&mut app, KeyCode::Char(' '));
         assert_shows(&app, "[ ] acronym-definition  default");
@@ -1298,7 +1329,8 @@ mod tests {
     #[test]
     fn fr_15_lists_every_rule_in_order() {
         let tmp = Tmp::new("fr_15");
-        let app = tmp.app(&[]);
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         let lines = screen(&app);
         let row = |id: &str| {
             let text = format!("[x] {id}  default");
@@ -1313,6 +1345,7 @@ mod tests {
     fn fr_17_severity_cycles_back_to_default() {
         let tmp = Tmp::new("fr_17");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         ch(&mut app, 's');
         assert_shows(&app, "[x] acronym-definition  error");
         ch(&mut app, 's');
@@ -1325,6 +1358,7 @@ mod tests {
     fn ac_7_fr_16_fr_32_fr_70_fr_72_fr_73_save_writes_the_config() {
         let tmp = Tmp::new("ac_7");
         let mut app = tmp.empty_app(&[]);
+        ch(&mut app, '3');
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         assert_eq!(
@@ -1343,6 +1377,7 @@ mod tests {
     fn ac_8_fr_18_fr_19_fr_20_fr_32_fr_72_fr_73_edit_an_option() {
         let tmp = Tmp::new("ac_8");
         let mut app = tmp.empty_app(&[]);
+        ch(&mut app, '3');
         select_rule(&mut app, "section-size");
         press(&mut app, KeyCode::Enter);
         assert_shows(&app, "max_tokens = 1000  (default)");
@@ -1365,6 +1400,7 @@ mod tests {
     fn ac_9_fr_21_invalid_value_keeps_the_input_open() {
         let tmp = Tmp::new("ac_9");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         select_rule(&mut app, "section-size");
         press(&mut app, KeyCode::Enter);
         // Checked before the input opens: the centered popup (FR-49) covers the option row.
@@ -1386,6 +1422,7 @@ mod tests {
     fn fr_21_names_the_expected_type() {
         let tmp = Tmp::new("fr_21");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         // frontmatter has the option `required_keys` (array of strings).
         select_rule(&mut app, "frontmatter");
         press(&mut app, KeyCode::Enter);
@@ -1405,6 +1442,7 @@ mod tests {
     fn fr_13_esc_closes_the_option_input_without_change() {
         let tmp = Tmp::new("fr_13");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         select_rule(&mut app, "section-size");
         press(&mut app, KeyCode::Enter);
         press(&mut app, KeyCode::Enter);
@@ -1419,6 +1457,7 @@ mod tests {
     fn fr_19_down_selects_the_next_option() {
         let tmp = Tmp::new("fr_19_down");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         select_rule(&mut app, "section-size");
         press(&mut app, KeyCode::Enter);
         press(&mut app, KeyCode::Down);
@@ -1434,6 +1473,7 @@ mod tests {
     fn fr_19_esc_moves_back_to_the_rule_list() {
         let tmp = Tmp::new("fr_19_esc");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         select_rule(&mut app, "section-size");
         press(&mut app, KeyCode::Enter);
         press(&mut app, KeyCode::Esc);
@@ -1449,6 +1489,7 @@ mod tests {
             "[rules.section-size]\nmax_tokens = 2000\n[rules.markup-noise]\nmax_blank_lines = 1 # keep\n",
         );
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         select_rule(&mut app, "section-size");
         press(&mut app, KeyCode::Enter);
         assert_shows(&app, "max_tokens = 2000");
@@ -1468,6 +1509,7 @@ mod tests {
         let config = "# top\n[rules.markup-noise]\nmax_blank_lines = 1 # keep\n\n[rules.section-size]\nmin_lines = 4\nmax_tokens = 2000\n";
         tmp.write("md-lint.toml", config);
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         // Toggle twice: the edited setting is back at its default, so nothing is added.
         press(&mut app, KeyCode::Char(' '));
         press(&mut app, KeyCode::Char(' '));
@@ -1482,6 +1524,7 @@ mod tests {
     fn ac_11_fr_18_rule_without_options() {
         let tmp = Tmp::new("ac_11");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         // acronym-definition, the first rule, has no options (acronym-definition FR-6).
         assert_shows(&app, "No options.");
         // The second rule, code-table-integrity, has options.
@@ -1639,7 +1682,7 @@ mod tests {
         let tmp = Tmp::new("ac_15");
         tmp.write("a.md", A_BAD);
         let mut app = tmp.app(&["a.md"]);
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         ch(&mut app, 'r');
         // The result is only picked up by `poll`, so the run is still "running" here.
         assert_shows(&app, "Linting...");
@@ -1658,11 +1701,11 @@ mod tests {
         let tmp = Tmp::new("fr_28");
         tmp.write("a.md", A_BAD);
         let mut app = tmp.app(&["a.md"]);
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         ch(&mut app, 'r');
         ch(&mut app, '2');
         assert_shows(&app, DICT_TITLE);
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         finish_run(&mut app);
         assert_shows(&app, A_FINDING);
     }
@@ -1672,9 +1715,10 @@ mod tests {
         let tmp = Tmp::new("ac_16");
         tmp.write("a.md", A_BAD);
         let mut app = tmp.app(&["a.md"]);
+        ch(&mut app, '3');
         select_rule(&mut app, "heading-hierarchy");
         press(&mut app, KeyCode::Char(' '));
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         ch(&mut app, 'r');
         finish_run(&mut app);
         assert_shows(&app, "in 1 files");
@@ -1690,7 +1734,7 @@ mod tests {
         let mut app = tmp.empty_app(&["a.md"]);
         ch(&mut app, '2');
         add_server_term(&mut app);
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         ch(&mut app, 'r');
         finish_run(&mut app);
         assert_shows(
@@ -1706,14 +1750,14 @@ mod tests {
         tmp.write("a.md", "# A\n\nRAGを使う。\n");
         let mut app = tmp.empty_app(&["a.md"]);
         let finding = "a.md:3:1: warning: acronym 'RAG' is not defined at first use";
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         ch(&mut app, 'r');
         finish_run(&mut app);
         assert_shows(&app, finding);
         ch(&mut app, '2');
         ch(&mut app, 'l');
         add_acronym(&mut app, "RAG", "x");
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         ch(&mut app, 'r');
         finish_run(&mut app);
         assert_shows(&app, "in 1 files");
@@ -1726,7 +1770,7 @@ mod tests {
         let tmp = Tmp::new("fr_29");
         // The default target `.` holds no Markdown file.
         let mut app = tmp.app(&[]);
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         ch(&mut app, 'r');
         finish_run(&mut app);
         let lines = screen(&app);
@@ -1742,7 +1786,7 @@ mod tests {
     async fn ac_17_fr_30_runtime_error_in_the_status_line() {
         let tmp = Tmp::new("ac_17");
         let mut app = tmp.app(&["nope.md"]);
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         ch(&mut app, 'r');
         finish_run(&mut app);
         let status = status(&app);
@@ -1757,7 +1801,7 @@ mod tests {
         let tmp = Tmp::new("ac_18");
         tmp.write("a.md", A_BAD);
         let mut app = tmp.app(&["a.md"]);
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         ch(&mut app, 't');
         assert!(
             status(&app).contains("no lint results yet"),
@@ -1791,6 +1835,7 @@ mod tests {
         // as a file; taken literally, a directory there does not stop the start.
         std::fs::create_dir(tmp.0.join("md-lint.toml")).unwrap();
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         let status = status(&app);
@@ -1804,6 +1849,7 @@ mod tests {
         let tmp = Tmp::new("fr_32");
         tmp.write("md-lint.toml", DICT_A);
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         let status = status(&app);
@@ -1916,6 +1962,7 @@ mod tests {
     fn ac_23_fr_36_fr_37_fr_38_vim_moves_in_the_rule_list() {
         let tmp = Tmp::new("ac_23");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         ch(&mut app, 'j');
         assert_selected(&app, "[x] code-table-integrity  default");
         ch(&mut app, 'k');
@@ -1934,6 +1981,7 @@ mod tests {
     fn fr_37_home_and_end_select_the_first_and_last_rule() {
         let tmp = Tmp::new("fr_37");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         press(&mut app, KeyCode::End);
         assert_selected(&app, "[x] word-lint  default");
         press(&mut app, KeyCode::Home);
@@ -1944,6 +1992,7 @@ mod tests {
     fn fr_38_ctrl_d_and_ctrl_u_stop_at_the_ends() {
         let tmp = Tmp::new("fr_38");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         ctrl(&mut app, 'd');
         ctrl(&mut app, 'd');
         assert_selected(&app, "[x] word-lint  default");
@@ -1956,6 +2005,7 @@ mod tests {
     fn ac_24_fr_39_fr_40_fr_45_h_l_i_and_focused_border() {
         let tmp = Tmp::new("ac_24");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         select_rule(&mut app, "section-size");
         ch(&mut app, 'l');
         assert_eq!(border_fg(&app, "Options: section-size"), Color::Cyan);
@@ -1973,6 +2023,7 @@ mod tests {
     fn ac_25_fr_41_fr_42_fr_70_w_saves_and_q_quits() {
         let tmp = Tmp::new("ac_25");
         let mut app = tmp.empty_app(&[]);
+        ch(&mut app, '3');
         press(&mut app, KeyCode::Char(' '));
         ch(&mut app, ':');
         type_text(&mut app, "w");
@@ -2007,6 +2058,7 @@ mod tests {
     fn ac_26_fr_42_fr_43_q_refuses_unsaved_and_q_bang_quits() {
         let tmp = Tmp::new("ac_26");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         press(&mut app, KeyCode::Char(' '));
         command(&mut app, "q");
         assert!(
@@ -2024,6 +2076,7 @@ mod tests {
     fn ac_27_fr_42_fr_70_wq_saves_and_quits() {
         let tmp = Tmp::new("ac_27");
         let mut app = tmp.empty_app(&[]);
+        ch(&mut app, '3');
         press(&mut app, KeyCode::Char(' '));
         command(&mut app, "wq");
         assert!(!app.is_running());
@@ -2038,6 +2091,7 @@ mod tests {
         let tmp = Tmp::new("ac_27_fail");
         std::fs::create_dir(tmp.0.join("md-lint.toml")).unwrap();
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         press(&mut app, KeyCode::Char(' '));
         command(&mut app, "wq");
         assert!(app.is_running());
@@ -2049,6 +2103,7 @@ mod tests {
     fn fr_42_x_saves_and_quits() {
         let tmp = Tmp::new("fr_42_x");
         let mut app = tmp.empty_app(&[]);
+        ch(&mut app, '3');
         press(&mut app, KeyCode::Char(' '));
         command(&mut app, "x");
         assert!(!app.is_running());
@@ -2080,6 +2135,8 @@ mod tests {
         let hint = |app: &App, text: &str| {
             assert!(hint_line(app).contains(text), "{:?}", hint_line(app));
         };
+        hint(&app, LINT_HINT);
+        ch(&mut app, '3');
         hint(
             &app,
             "j/k move  Space toggle  s severity  l/Enter options  ? help  q quit",
@@ -2089,8 +2146,6 @@ mod tests {
             &app,
             "j/k move  h/l box  a add  e edit  d delete  p presets  ? help  q quit",
         );
-        ch(&mut app, '3');
-        hint(&app, LINT_HINT);
         ch(&mut app, '2');
         ch(&mut app, 'a');
         hint(&app, "Enter apply  Esc cancel");
@@ -2100,6 +2155,7 @@ mod tests {
     fn fr_46_key_hint_line_in_the_right_pane() {
         let tmp = Tmp::new("fr_46");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         select_rule(&mut app, "section-size");
         press(&mut app, KeyCode::Enter);
         let hint = hint_line(&app);
@@ -2116,12 +2172,13 @@ mod tests {
             "md-lint.toml",
             "[rules.code-table-integrity]\nenabled = false\nseverity = \"warning\"\n[rules.acronym-definition]\nseverity = \"error\"\n",
         );
-        let app = tmp.app(&[]);
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         assert_fg(&app, "acronym-definition", "[x]", Color::Green);
         assert_fg(&app, "acronym-definition", "error", Color::Red);
         assert_fg(&app, "code-table-integrity", "[ ]", Color::DarkGray);
         assert_fg(&app, "code-table-integrity", "warning", Color::Yellow);
-        let tab = cells_of(&app, "[1] Rules", "[1] Rules");
+        let tab = cells_of(&app, "[3] Config", "[3] Config");
         let bold_reversed = Modifier::BOLD | Modifier::REVERSED;
         assert!(
             tab.iter().all(|cell| cell.modifier.contains(bold_reversed)),
@@ -2135,7 +2192,7 @@ mod tests {
         let tmp = Tmp::new("ac_31");
         tmp.write("a.md", A_BAD);
         let mut app = tmp.app(&["a.md"]);
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         ch(&mut app, 'r');
         finish_run(&mut app);
         assert_fg(&app, A_FINDING, A_FINDING, Color::Red);
@@ -2158,7 +2215,7 @@ mod tests {
         let tmp = Tmp::new("ac_31_none");
         tmp.write("b.md", "Text.\n");
         let mut app = tmp.app(&["b.md"]);
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         ch(&mut app, 'r');
         finish_run(&mut app);
         assert_shows(&app, "No findings.");
@@ -2170,7 +2227,7 @@ mod tests {
         let tmp = Tmp::new("fr_48");
         tmp.write("a.md", A_BAD);
         let mut app = tmp.app(&["a.md"]);
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         ch(&mut app, 'r');
         finish_run(&mut app);
         let summary = "1 errors, 1 warnings in 1 files";
@@ -2194,7 +2251,7 @@ mod tests {
         let line = line.unwrap_or_else(|| panic!("no input:\n{}", lines.join("\n")));
         assert!(!line.starts_with("Preferred: _"), "{line:?}");
         press(&mut app, KeyCode::Esc);
-        ch(&mut app, '1');
+        ch(&mut app, '3');
         press(&mut app, KeyCode::Char(' '));
         ch(&mut app, 'q');
         assert_shows(&app, "Confirm");
@@ -2205,6 +2262,7 @@ mod tests {
     fn ac_33_fr_51_fr_52_help_popup() {
         let tmp = Tmp::new("ac_33");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         ch(&mut app, '?');
         assert_shows(&app, "Keys");
         assert_shows(&app, ":w :q :wq :q!    save/quit");
@@ -2548,6 +2606,7 @@ mod tests {
     fn ac_37_fr_61_fr_62_help_box_above_the_options_box() {
         let tmp = Tmp::new("ac_37");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         select_rule(&mut app, "section-size");
         let lines = screen_chars(&app);
         let options = find_box(&lines, "Options: section-size");
@@ -2578,6 +2637,7 @@ mod tests {
     fn fr_61_help_box_has_fixed_height_and_options_take_the_rest() {
         let tmp = Tmp::new("fr_61");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         for id in ["heading-hierarchy", "section-size", "markup-noise"] {
             press(&mut app, KeyCode::Home);
             select_rule(&mut app, id);
@@ -2598,7 +2658,8 @@ mod tests {
     fn fr_61_help_text_wraps_at_word_boundaries() {
         let tmp = Tmp::new("fr_61_wrap");
         // The first rule, acronym-definition, has the longest rule description (FR-64).
-        let app = tmp.app(&[]);
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         let lines = help_lines(&app);
         assert!(lines.len() > 3, "{lines:?}");
         assert!(
@@ -2616,6 +2677,7 @@ mod tests {
     fn ac_38_fr_63_help_box_explains_the_selected_option() {
         let tmp = Tmp::new("ac_38");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         select_rule(&mut app, "section-size");
         ch(&mut app, 'l');
         assert_eq!(
@@ -2635,6 +2697,7 @@ mod tests {
     fn ac_39_fr_62_help_box_for_a_rule_without_options() {
         let tmp = Tmp::new("ac_39");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         select_rule(&mut app, "heading-hierarchy");
         assert_shows(&app, "No options.");
         assert_eq!(
@@ -2647,6 +2710,7 @@ mod tests {
     fn ac_40_fr_63_help_box_for_a_float_option() {
         let tmp = Tmp::new("ac_40");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         select_rule(&mut app, "duplicate-section");
         ch(&mut app, 'l');
         ch(&mut app, 'j');
@@ -2662,6 +2726,7 @@ mod tests {
         let config = "# mine\n[rules.section-size]\nmax_tokens = 5 # keep\n";
         tmp.write("md-lint.toml", config);
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         select_rule(&mut app, "section-size");
         ch(&mut app, 's');
         ctrl(&mut app, 's');
@@ -2689,6 +2754,7 @@ mod tests {
         let config = config_text("[rules.markup-noise]\nmax_blank_lines = 1\n");
         tmp.write("md-lint.toml", &config);
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         assert_eq!(
@@ -2702,6 +2768,7 @@ mod tests {
         let tmp = Tmp::new("ac_49");
         tmp.write("md-lint.toml", "rules.word-lint = { enabled = false }\n");
         let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
         select_rule(&mut app, "word-lint");
         ch(&mut app, 's');
         ctrl(&mut app, 's');
@@ -2728,7 +2795,7 @@ mod tests {
         ch(&mut app, '2');
         assert_shows(&app, "サーバー <- サーバ");
         assert!(!unsaved(&app), "{}", tab_bar(&app));
-        ch(&mut app, '1');
+        ch(&mut app, '3');
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         let config = tmp.config("md-lint.toml");
@@ -2819,12 +2886,12 @@ mod tests {
         "# Files that md-lint does not lint (paths as shown in the TUI).\n";
 
     /// The TUI started on an empty `md-lint.toml` with `a.md` and `b.md` (`A_BAD`) and no
-    /// PATH, then `3`, `f` (AC-50, AC-53, AC-54).
+    /// PATH, then `1`, `f` (AC-50, AC-53, AC-54).
     fn files_popup(tmp: &Tmp, config: &str) -> App {
         tmp.write("a.md", A_BAD).write("b.md", A_BAD);
         tmp.write("md-lint.toml", config);
         let mut app = tmp.app(&[]);
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         ch(&mut app, 'f');
         app
     }
@@ -3003,7 +3070,7 @@ mod tests {
         let tmp = Tmp::new("fr_82_created");
         tmp.write("a.md", A_BAD).write("b.md", A_BAD);
         let mut app = tmp.app(&[]);
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         ch(&mut app, 'f');
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
@@ -3064,7 +3131,7 @@ mod tests {
     fn ac_55_fr_74_fr_75_list_is_read_each_time_the_popup_opens() {
         let tmp = Tmp::new("ac_55");
         let mut app = tmp.empty_app(&[]);
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         ch(&mut app, 'f');
         assert_shows(&app, "Files");
         assert_shows(&app, "No files.");
@@ -3080,11 +3147,11 @@ mod tests {
         let tmp = Tmp::new("ac_56");
         tmp.write("a.md", A_BAD);
         let mut app = tmp.empty_app(&[]);
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         assert_eq!(hint_line(&app), LINT_HINT);
         ch(&mut app, 'f');
         assert_eq!(hint_line(&app), FILES_HINT);
-        ch(&mut app, '1');
+        ch(&mut app, '3');
         assert_shows(&app, "Files");
         ch(&mut app, 'q');
         assert!(app.is_running());
@@ -3097,7 +3164,7 @@ mod tests {
         let tmp = Tmp::new("fr_79");
         tmp.write("a.md", A_BAD);
         let mut app = tmp.empty_app(&[]);
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         for close in [KeyCode::Esc, KeyCode::Char('f')] {
             ch(&mut app, 'f');
             for ignored in ['r', 't', '?', ':', '2', 'x'] {
@@ -3132,7 +3199,7 @@ mod tests {
         let tmp = Tmp::new("fr_74_targets");
         tmp.write("a.md", A_BAD).write("b.txt", "x\n");
         let mut app = tmp.empty_app(&["missing.md", "b.txt", "a.md"]);
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         ch(&mut app, 'f');
         // The `Targets:` title still names `missing.md`; only its file line is absent.
         assert!(!shows(&app, "] missing.md"));
@@ -3146,7 +3213,7 @@ mod tests {
         tmp.write("a.md", A_BAD);
         tmp.write("md-lint.toml", "exclude = [\"a.md\"]\n");
         let mut app = tmp.app(&["./a.md", "a.md"]);
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         ch(&mut app, 'f');
         assert_shows(&app, "[ ] ./a.md");
         assert_shows(&app, "[ ] a.md");
@@ -3160,7 +3227,7 @@ mod tests {
         }
         tmp.write("md-lint.toml", "");
         let mut app = tmp.app(&[]);
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         ch(&mut app, 'f');
         assert_selected(&app, "./f00.md");
         ch(&mut app, 'j');
@@ -3193,7 +3260,7 @@ mod tests {
     }
 
     /// `a.md`, `.docs/b.md`, `.git/c.md` and `.hidden.md` (`A_BAD`) on an empty
-    /// `md-lint.toml`, then `3`, `f` (AC-59).
+    /// `md-lint.toml`, then `1`, `f` (AC-59).
     fn dot_dir_files_popup(tmp: &Tmp) -> App {
         std::fs::create_dir_all(tmp.0.join(".docs")).unwrap();
         std::fs::create_dir_all(tmp.0.join(".git")).unwrap();
@@ -3202,7 +3269,7 @@ mod tests {
             .write(".git/c.md", A_BAD)
             .write(".hidden.md", A_BAD);
         let mut app = tmp.empty_app(&[]);
-        ch(&mut app, '3');
+        ch(&mut app, '1');
         ch(&mut app, 'f');
         app
     }
