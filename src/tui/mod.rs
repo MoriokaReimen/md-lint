@@ -793,7 +793,7 @@ impl App {
         match code {
             KeyCode::Char('r') => self.run_lint(),
             KeyCode::Char('f') => {
-                self.modal = Modal::Files(runner::files(&self.dir, &self.targets), 0);
+                self.modal = Modal::Files(runner::tui_files(&self.dir, &self.targets), 0);
             }
             KeyCode::Char('t') => self.write_todo(),
             _ => {}
@@ -820,7 +820,7 @@ impl App {
         let (dir, targets) = (self.dir.clone(), self.targets.clone());
         tokio::spawn(async move {
             // The receiver is gone when the TUI has quit or started a newer run.
-            let _ = sender.send(runner::lint_in(&dir, &targets, Arc::new(settings)).await);
+            let _ = sender.send(runner::lint_in(&dir, &targets, Arc::new(settings), true).await);
         });
         self.run = Some(receiver);
     }
@@ -3190,5 +3190,42 @@ mod tests {
         press(&mut app, KeyCode::End);
         press(&mut app, KeyCode::Char(' '));
         assert_shows(&app, "[ ] ./f29.md");
+    }
+
+    /// `a.md`, `.docs/b.md` and `.hidden.md` (`A_BAD`) on an empty `md-lint.toml`, then
+    /// `3`, `f` (AC-59).
+    fn dot_dir_files_popup(tmp: &Tmp) -> App {
+        std::fs::create_dir_all(tmp.0.join(".docs")).unwrap();
+        tmp.write("a.md", A_BAD)
+            .write(".docs/b.md", A_BAD)
+            .write(".hidden.md", A_BAD);
+        let mut app = tmp.empty_app(&[]);
+        ch(&mut app, '3');
+        ch(&mut app, 'f');
+        app
+    }
+
+    #[test]
+    fn ac_59_fr_83_fr_74_files_popup_lists_files_in_dot_directories() {
+        let tmp = Tmp::new("ac_59_popup");
+        let app = dot_dir_files_popup(&tmp);
+        assert_shows(&app, "[x] ./.docs/b.md");
+        assert_shows(&app, "[x] ./a.md");
+        assert!(!shows(&app, ".hidden.md"), "{}", screen(&app).join("\n"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_59_fr_83_fr_81_run_lints_files_in_dot_directories() {
+        let tmp = Tmp::new("ac_59_run");
+        let mut app = dot_dir_files_popup(&tmp);
+        press(&mut app, KeyCode::Esc);
+        ch(&mut app, 'r');
+        finish_run(&mut app);
+        assert_eq!(summary(&app), "2 errors, 2 warnings in 2 files");
+        assert_shows(
+            &app,
+            "./.docs/b.md:2:1: error: heading level skipped (1 -> 3)",
+        );
+        assert!(!shows(&app, ".hidden.md"), "{}", screen(&app).join("\n"));
     }
 }
