@@ -243,13 +243,15 @@ These keys work when no text input, prompt or popup is open, in addition to the 
   - `Up`, `Down`, `j` and `k`;
   - `g`, `G`, `Home` and `End`;
   - `Ctrl+D` and `Ctrl+U`.
-- FR-77: In the `Files` popup, `Space` toggles the selected file: checking it removes its entry from `exclude`; unchecking it appends its displayed path, with every leading `./` removed, to `exclude`. The configuration counts as changed (FR-9).
+- FR-77: In the `Files` popup, `Space` toggles the selected file: checking it removes its entry from `exclude`; unchecking it appends its entry to `exclude`. The configuration counts as changed (FR-9).
+  - A file's entry is its displayed path with every leading `./` removed and a `\` put before each of `*`, `?`, `[`, `]`, `{`, `}` and `\`, so the entry matches only that file (contract C-39).
+  - Checking removes every entry that, with every leading `./` removed, equals the file's entry or its displayed path with every leading `./` removed.
 - FR-78: In the `Files` popup, `a` unchecks every file when every file is checked, and otherwise checks every file, as `Space` does for each file in list order.
 - FR-79: `Esc`, `f` and `q` close the `Files` popup. `Ctrl+S` and `Ctrl+C` work as in FR-12. Every other key is ignored.
 - FR-80: Entries of `exclude` that match no file of the list are kept unchanged.
 - FR-81: `r` (FR-28) lints only the files not excluded by the configuration as currently edited, so the summary line (FR-29) counts only those files.
 - FR-82: Saving writes `exclude` as a top-level array of strings. When saving adds the key, it goes before the first table and is preceded by the comment line `# Files that md-lint does not lint (paths as shown in the TUI).` When `exclude` becomes empty, the key is removed.
-- FR-84: In the `Files` popup, `Space` on a file that an `exclude` entry containing a glob character (contract C-39) matches leaves the configuration unchanged and shows `excluded by pattern '<entry>'` in the status line, naming the first such entry. `a` (FR-78) leaves such files unchanged and ignores them when it decides whether every file is checked.
+- FR-85: In the `Files` popup, `Space` on a file that an `exclude` entry other than the file's own entry (FR-77) matches leaves the configuration unchanged and shows `excluded by pattern '<entry>'` in the status line, naming the first such entry. `a` (FR-78) leaves such files unchanged and ignores them when it decides whether every file is checked.
 - FR-83: In TUI mode, the search of a directory target (contract C-5) also enters directories whose name starts with `.`, both for the `Files` popup (FR-74) and for `r` (FR-28). Directories named exactly `.git` are still skipped. Files whose name starts with `.` are still skipped. Outside TUI mode contract C-5 applies unchanged.
 
 In the acceptance criteria, `<config header>` stands for the text of FR-70 including the empty line. Written as a string, it is:
@@ -488,7 +490,7 @@ The TUI is tested with its state driven by key events and rendered to a `ratatui
   - When `md-lint --tui` starts and `1`, `f` are sent, then the screen shows `[x] ./.docs/b.md` and `[x] ./a.md` and no line contains `.hidden.md` or `.git/c.md`.
   - After `Esc` and `r`, when the run finishes, the summary line is `2 errors, 2 warnings in 2 files`.
   - When `md-lint .` runs, stdout contains no line with `.docs/b.md`.
-- AC-60 (FR-84):
+- AC-60 (FR-85):
   - Given `a.md` and `b.md` and `.md-lint.toml` = `"exclude = [\"*.md\"]\n"`.
   - When `md-lint --tui` starts and `1`, `f` are sent, then the screen shows `[ ] ./a.md` and `[ ] ./b.md`.
   - After `Space`, the status line shows `excluded by pattern '*.md'`, the screen still shows `[ ] ./a.md`, and after `Ctrl+S` the file `.md-lint.toml` is `"<config header>exclude = [\"*.md\"]\n"`, with `exclude` unchanged.
@@ -496,6 +498,11 @@ The TUI is tested with its state driven by key events and rendered to a `ratatui
   - Given `a.md`, `docs/b.md` and `docs/sub/c.md`, each `"# A\n### B\n"`, and `.md-lint.toml` = `"exclude = [\"*.md\", \"docs/**/c.md\"]\n"`.
   - When `md-lint --rule heading-hierarchy .` runs, then stdout is `./docs/b.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]` and exit code is 1.
 - AC-62 (contract C-41): Given `.md-lint.toml` = `"exclude = [\"[a.md\"]\n"` and `a.md`, when `md-lint a.md` runs, then stderr is `md-lint: .md-lint.toml: invalid config: invalid pattern in 'exclude': '[a.md'` and exit code is 2.
+- AC-63 (FR-77):
+  - Given `a[b.md` and `[x].md`, each `"# A\n### B\n"`, and an empty `.md-lint.toml`.
+  - When `md-lint --tui` starts and `1`, `f` are sent, then `Space` on `./[x].md` and on `./a[b.md`, then `Ctrl+S`: both files show `[ ]`, and the `exclude` value of `.md-lint.toml`, read as TOML, is the two strings `\[x\].md` and `a\[b.md`.
+  - Then `md-lint --rule heading-hierarchy .` runs with stdout empty, stderr empty and exit code 0.
+  - When the TUI starts again and `1`, `f`, `Space` on `./[x].md`, `Space` on `./a[b.md` and `Ctrl+S` are sent, then both files show `[x]` and `.md-lint.toml` has no `exclude` key.
 
 ## Out of Scope
 - Mouse support and custom key bindings.

@@ -1,9 +1,9 @@
 //! Integration tests for spec `tui`: the `--tui` checks that happen before the screen
 //! opens. Stdin and stdout are not terminals here, so the TUI itself never starts; its
-//! behaviour (AC-4 to AC-20, AC-22 to AC-40, AC-42 to AC-56, the TUI part of AC-59, AC-60)
+//! behaviour (AC-4 to AC-20, AC-22 to AC-40, AC-42 to AC-56, the TUI part of AC-59, AC-60 and of AC-63)
 //! is unit-tested in `src/tui/mod.rs` (FR-70 to FR-73 helpers in `src/tui/edit.rs`), AC-41
 //! in `src/tui/help.rs`. AC-21 is a manual check. AC-57, AC-58, AC-61, AC-62 (contract
-//! C-39 to C-41) and the plain-run part of AC-59 (FR-83) drive the plain CLI run.
+//! C-39 to C-41), the plain-run part of AC-63 and the plain-run part of AC-59 (FR-83) drive the plain CLI run.
 
 mod common;
 
@@ -168,6 +168,19 @@ fn ac_62_c_41_invalid_exclude_pattern_is_an_invalid_config() {
     assert_eq!(
         sandbox.run(&["a.md"]),
         err("md-lint: .md-lint.toml: invalid config: invalid pattern in 'exclude': '[a.md'\n")
+    );
+}
+
+#[test]
+fn ac_63_fr_77_escaped_exclude_entries_match_their_files() {
+    let sandbox = Sandbox::new("tui_ac_63");
+    sandbox
+        .write("a[b.md", A_BAD)
+        .write("[x].md", A_BAD)
+        .write(".md-lint.toml", "exclude = ['\\[x\\].md', 'a\\[b.md']\n");
+    assert_eq!(
+        sandbox.run(&["--rule", "heading-hierarchy", "."]),
+        out("", 0)
     );
 }
 

@@ -20,7 +20,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use tokio::sync::oneshot;
 use toml_edit::DocumentMut;
 
-use crate::config::{Config, preset_terms, trim_dot_slash};
+use crate::config::{Config, exclude_entry, preset_terms, trim_dot_slash};
 use crate::finding::Severity;
 use crate::rules::acronym_definition::is_acronym;
 use crate::rules::word_lint::{Acronym, Term};
@@ -325,19 +325,23 @@ impl App {
         self.move_key(code);
     }
 
-    /// Checks `path` by removing every `exclude` entry that matches it, or unchecks it by
-    /// appending it without leading `./` (FR-77). Other entries stay (FR-80). A file matched
-    /// by a pattern entry stays as it is and the status line names the entry (FR-84).
+    /// Checks `path` by removing every `exclude` entry equal to its own entry or its plain
+    /// path, or unchecks it by appending its own entry (FR-77, [`exclude_entry`]). Other
+    /// entries stay (FR-80). A file matched by another entry stays as it is and the status
+    /// line names the entry (FR-85).
     fn toggle_file(&mut self, path: &str) {
         if let Some(entry) = self.config.excluding_pattern(path) {
             self.status = format!("excluded by pattern '{entry}'");
             return;
         }
+        let own = exclude_entry(path);
         let mut exclude = self.config.exclude.clone();
         if self.config.excludes(path) {
-            exclude.retain(|entry| trim_dot_slash(entry) != trim_dot_slash(path));
+            exclude.retain(|entry| {
+                ![own.as_str(), trim_dot_slash(path)].contains(&trim_dot_slash(entry))
+            });
         } else {
-            exclude.push(trim_dot_slash(path).to_string());
+            exclude.push(own);
         }
         edit::set_exclude(&mut self.doc, &exclude);
         self.refresh();
@@ -346,7 +350,7 @@ impl App {
 
     /// Unchecks every file when all are checked, else checks every file, toggling them
     /// one by one in list order (FR-78). Files matched by a pattern entry are left out
-    /// (FR-84).
+    /// (FR-85).
     fn toggle_all(&mut self, files: &[String]) {
         let files: Vec<&String> = files
             .iter()
@@ -3153,7 +3157,7 @@ mod tests {
     }
 
     #[test]
-    fn ac_60_fr_84_space_on_a_pattern_matched_file_changes_nothing() {
+    fn ac_60_fr_85_space_on_a_pattern_matched_file_changes_nothing() {
         let tmp = Tmp::new("ac_60");
         let config = "exclude = [\"*.md\"]\n";
         let mut app = files_popup(&tmp, config);
@@ -3171,8 +3175,8 @@ mod tests {
     }
 
     #[test]
-    fn fr_84_names_the_first_matching_pattern_entry() {
-        let tmp = Tmp::new("fr_84_first");
+    fn fr_85_names_the_first_matching_pattern_entry() {
+        let tmp = Tmp::new("fr_85_first");
         let config = "exclude = [\"b.md\", \"?.md\", \"*.md\"]\n";
         let mut app = files_popup(&tmp, config);
         press(&mut app, KeyCode::Char(' '));
@@ -3181,8 +3185,8 @@ mod tests {
     }
 
     #[test]
-    fn fr_84_a_leaves_pattern_matched_files_unchanged() {
-        let tmp = Tmp::new("fr_84_a");
+    fn fr_85_a_leaves_pattern_matched_files_unchanged() {
+        let tmp = Tmp::new("fr_85_a");
         // `a.md` is matched by a pattern, `b.md` only by a plain entry (FR-77, FR-78).
         let config = "exclude = [\"a*.md\", \"b.md\"]\n";
         let mut app = files_popup(&tmp, config);
@@ -3199,6 +3203,112 @@ mod tests {
         assert_shows(&app, "[ ] ./b.md");
         ctrl(&mut app, 's');
         assert_eq!(tmp.config(".md-lint.toml").exclude, ["a*.md", "b.md"]);
+    }
+
+    /// The TUI started with `files` (each `A_BAD`) and `.md-lint.toml` = `config`, then
+    /// `1`, `f` (AC-63).
+    fn files_popup_with(tmp: &Tmp, files: &[&str], config: &str) -> App {
+        files.iter().for_each(|file| {
+            tmp.write(file, A_BAD);
+        });
+        tmp.write(".md-lint.toml", config);
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '1');
+        ch(&mut app, 'f');
+        app
+    }
+
+    /// True when the saved `.md-lint.toml`, read as TOML, has an `exclude` key.
+    fn has_exclude_key(tmp: &Tmp) -> bool {
+        let text = tmp.read(".md-lint.toml").expect("no .md-lint.toml");
+        text.parse::<toml::Table>().unwrap().contains_key("exclude")
+    }
+
+    #[test]
+    fn ac_63_fr_77_unchecking_escapes_glob_characters_and_checking_removes_them() {
+        let tmp = Tmp::new("ac_63");
+        let mut app = files_popup_with(&tmp, &["a[b.md", "[x].md"], "");
+        assert!(row_of(&app, "./[x].md") < row_of(&app, "./a[b.md"));
+        press(&mut app, KeyCode::Char(' '));
+        ch(&mut app, 'j');
+        press(&mut app, KeyCode::Char(' '));
+        ctrl(&mut app, 's');
+        assert_shows(&app, "[ ] ./[x].md");
+        assert_shows(&app, "[ ] ./a[b.md");
+        assert_eq!(
+            tmp.config(".md-lint.toml").exclude,
+            [r"\[x\].md", r"a\[b.md"]
+        );
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '1');
+        ch(&mut app, 'f');
+        press(&mut app, KeyCode::Char(' '));
+        ch(&mut app, 'j');
+        press(&mut app, KeyCode::Char(' '));
+        ctrl(&mut app, 's');
+        assert_shows(&app, "[x] ./[x].md");
+        assert_shows(&app, "[x] ./a[b.md");
+        assert!(!has_exclude_key(&tmp), "{:?}", tmp.read(".md-lint.toml"));
+    }
+
+    #[test]
+    fn fr_77_escapes_every_glob_character() {
+        let tmp = Tmp::new("fr_77_chars");
+        let mut app = files_popup_with(&tmp, &["a*?{}\\b.md"], "");
+        press(&mut app, KeyCode::Char(' '));
+        ctrl(&mut app, 's');
+        assert_eq!(tmp.config(".md-lint.toml").exclude, [r"a\*\?\{\}\\b.md"]);
+    }
+
+    #[test]
+    fn fr_77_escaped_entry_matches_only_that_file() {
+        let tmp = Tmp::new("fr_77_only");
+        // Unescaped, `[x].md` would be a glob matching `x.md`, not `[x].md`.
+        let mut app = files_popup_with(&tmp, &["[x].md", "x.md"], "");
+        press(&mut app, KeyCode::Char(' '));
+        assert_shows(&app, "[ ] ./[x].md");
+        assert_shows(&app, "[x] ./x.md");
+        ctrl(&mut app, 's');
+        let config = tmp.config(".md-lint.toml");
+        assert!(config.excludes("./[x].md"));
+        assert!(!config.excludes("./x.md"));
+    }
+
+    #[test]
+    fn fr_77_checking_also_removes_a_plain_entry_equal_to_the_path() {
+        let tmp = Tmp::new("fr_77_plain");
+        let config = r#"exclude = ['\[x\].md', '[x].md', './[x].md', 'gone.md']"#;
+        let mut app = files_popup_with(&tmp, &["[x].md"], &format!("{config}\n"));
+        assert_shows(&app, "[ ] ./[x].md");
+        press(&mut app, KeyCode::Char(' '));
+        assert_shows(&app, "[x] ./[x].md");
+        ctrl(&mut app, 's');
+        assert_eq!(tmp.config(".md-lint.toml").exclude, ["gone.md"]);
+    }
+
+    #[test]
+    fn fr_85_escaped_own_entry_is_not_a_pattern() {
+        let tmp = Tmp::new("fr_85_own");
+        let config = "exclude = ['\\[x\\].md', './a\\[b.md']\n";
+        let mut app = files_popup_with(&tmp, &["[x].md", "a[b.md"], config);
+        assert_shows(&app, "[ ] ./[x].md");
+        press(&mut app, KeyCode::Char(' '));
+        assert!(
+            !status(&app).contains("excluded by pattern"),
+            "{}",
+            status(&app)
+        );
+        assert_shows(&app, "[x] ./[x].md");
+        // `a` treats the `./`-prefixed own entry of `a[b.md` the same way (FR-78).
+        ch(&mut app, 'a');
+        assert!(
+            !status(&app).contains("excluded by pattern"),
+            "{}",
+            status(&app)
+        );
+        assert_shows(&app, "[x] ./a[b.md");
+        ctrl(&mut app, 's');
+        assert!(!has_exclude_key(&tmp), "{:?}", tmp.read(".md-lint.toml"));
     }
 
     #[test]
