@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use globset::{GlobBuilder, GlobMatcher};
 use toml::{Table, Value};
 
 use crate::finding::Severity;
@@ -237,6 +238,9 @@ pub struct Config {
     pub acronyms: Vec<Acronym>,
     /// The top-level `exclude` entries in file order, as written (contract C-39).
     pub exclude: Vec<String>,
+    /// The compiled glob of each [`Config::exclude`] entry, in the same order; set by
+    /// [`Config::parse`].
+    pub(crate) exclude_globs: Vec<GlobMatcher>,
 }
 
 impl Default for Config {
@@ -252,6 +256,7 @@ impl Default for Config {
             terms: Vec::new(),
             acronyms: Vec::new(),
             exclude: Vec::new(),
+            exclude_globs: Vec::new(),
         }
     }
 }
@@ -285,13 +290,22 @@ impl Config {
     }
 
     /// True when the file displayed as `path` (contract C-6) is excluded: `path` with every
-    /// leading `./` removed equals an entry of [`Config::exclude`] with every leading `./`
-    /// removed. Plain string comparison: no globs, no other normalization (contract C-39).
+    /// leading `./` removed matches the glob pattern of an entry of [`Config::exclude`] with
+    /// every leading `./` removed (contract C-39). No other normalization is done.
     pub fn excludes(&self, path: &str) -> bool {
+        let path = trim_dot_slash(path);
+        self.exclude_globs.iter().any(|glob| glob.is_match(path))
+    }
+
+    /// The first [`Config::exclude`] entry that contains a glob character (`*`, `?`, `[`,
+    /// `{` or `\`) and matches the file displayed as `path`, or `None` (spec tui FR-84).
+    pub fn excluding_pattern(&self, path: &str) -> Option<&str> {
         let path = trim_dot_slash(path);
         self.exclude
             .iter()
-            .any(|entry| trim_dot_slash(entry) == path)
+            .zip(&self.exclude_globs)
+            .find(|(entry, glob)| entry.contains(GLOB_CHARS) && glob.is_match(path))
+            .map(|(entry, _)| entry.as_str())
     }
 
     /// Applies one top-level key: `rules`, `terms`, `acronyms` or `exclude` (contract C-26).
@@ -300,9 +314,21 @@ impl Config {
             "rules" => self.apply_rules(value)?,
             "terms" => self.terms = entries(value, "terms", parse_term)?,
             "acronyms" => self.acronyms = entries(value, "acronyms", parse_acronym)?,
-            "exclude" => self.exclude = parse_exclude(value)?,
+            "exclude" => self.apply_exclude(value)?,
             _ => return Err(format!("unknown key '{key}'")),
         }
+        Ok(())
+    }
+
+    /// Applies the top-level `exclude` array and compiles its patterns (contract C-39 to
+    /// C-41).
+    fn apply_exclude(&mut self, value: &Value) -> Result<(), String> {
+        self.exclude = parse_exclude(value)?;
+        self.exclude_globs = self
+            .exclude
+            .iter()
+            .map(|entry| compile_glob(entry))
+            .collect::<Result<_, _>>()?;
         Ok(())
     }
 
@@ -338,6 +364,24 @@ pub fn trim_dot_slash(mut path: &str) -> &str {
         path = rest;
     }
     path
+}
+
+/// The characters that make an `exclude` entry a pattern rather than a plain path
+/// (contract C-39, spec tui FR-84).
+const GLOB_CHARS: [char; 5] = ['*', '?', '[', '{', '\\'];
+
+/// Compiles one `exclude` entry, leading `./` removed, as a glob pattern (contract C-39):
+/// `*` and `?` stay within one path segment and `\` escapes on every platform.
+///
+/// # Errors
+/// Returns `invalid pattern in 'exclude': '<entry>'` for an invalid pattern (contract C-41).
+fn compile_glob(entry: &str) -> Result<GlobMatcher, String> {
+    GlobBuilder::new(trim_dot_slash(entry))
+        .literal_separator(true)
+        .backslash_escape(true)
+        .build()
+        .map(|glob| glob.compile_matcher())
+        .map_err(|_| format!("invalid pattern in 'exclude': '{entry}'"))
 }
 
 /// Parses the top-level `exclude` value: an array of strings (contract C-39, C-40).
@@ -607,11 +651,15 @@ mod tests {
         assert_eq!(crlf.exclude, ["a.md"]);
     }
 
+    /// A configuration with `exclude` = `entries`, built through [`Config::parse`] so any
+    /// compiled form of the patterns is set up as in a real run.
     fn excluding(entries: &[&str]) -> Config {
-        Config {
-            exclude: entries.iter().map(|entry| entry.to_string()).collect(),
-            ..Config::default()
-        }
+        let quoted: Vec<String> = entries
+            .iter()
+            .map(|entry| Value::String(entry.to_string()).to_string())
+            .collect();
+        let text = format!("exclude = [{}]\n", quoted.join(", "));
+        Config::parse(&text).unwrap_or_else(|error| panic!("{text:?}: {error}"))
     }
 
     #[test]
@@ -628,18 +676,124 @@ mod tests {
     }
 
     #[test]
-    fn c_39_excludes_compares_plain_strings() {
-        let config = excluding(&["*.md", "docs", "x/../a.md", "d/"]);
-        assert!(config.excludes("*.md"));
-        assert!(!config.excludes("a.md"));
+    fn c_39_entry_without_glob_characters_matches_only_the_identical_path() {
+        let config = excluding(&["docs", "x/../a.md", "d/"]);
+        assert!(config.excludes("docs"));
         assert!(!config.excludes("docs/b.md"));
-        assert!(!config.excludes("./a.md"));
+        assert!(!config.excludes("a.md"));
         assert!(!config.excludes("d/e.md"));
         assert!(!excluding(&[]).excludes("a.md"));
         assert!(!excluding(&[""]).excludes("a.md"));
         // Only a leading `./` is removed, not a `/` or a `.` alone.
         assert!(!excluding(&["/a.md"]).excludes("a.md"));
         assert!(!excluding(&[".a.md"]).excludes("a.md"));
+        // Matching is case-sensitive.
+        assert!(!excluding(&["A.md"]).excludes("a.md"));
+    }
+
+    #[test]
+    fn c_39_braces_match_either_alternative() {
+        let braces = excluding(&["{a,b}.md"]);
+        assert!(braces.excludes("a.md"));
+        assert!(braces.excludes("./b.md"));
+        assert!(!braces.excludes("c.md"));
+        assert!(!braces.excludes("{a,b}.md"));
+    }
+
+    #[test]
+    fn c_39_star_matches_within_one_segment() {
+        let config = excluding(&["*.md"]);
+        assert!(config.excludes("a.md"));
+        assert!(config.excludes("./a.md"));
+        assert!(config.excludes("todo-20261213T102030.md"));
+        assert!(config.excludes(".md"));
+        assert!(!config.excludes("docs/b.md"));
+        assert!(!config.excludes("./docs/b.md"));
+        assert!(!config.excludes("a.txt"));
+        let docs = excluding(&["docs/*.md"]);
+        assert!(docs.excludes("docs/b.md"));
+        assert!(docs.excludes("./docs/b.md"));
+        assert!(!docs.excludes("docs/sub/c.md"));
+        assert!(!docs.excludes("b.md"));
+        let todo = excluding(&["todo-*.md"]);
+        assert!(todo.excludes("todo-20261213T102030.md"));
+        assert!(todo.excludes("./todo-20261213T102030.md"));
+        assert!(!todo.excludes("todo.md"));
+        assert!(!todo.excludes("docs/todo-20261213T102030.md"));
+    }
+
+    #[test]
+    fn c_39_double_star_matches_across_directories() {
+        let config = excluding(&["docs/**/c.md"]);
+        assert!(config.excludes("docs/c.md"));
+        assert!(config.excludes("docs/sub/c.md"));
+        assert!(config.excludes("./docs/a/b/c.md"));
+        assert!(!config.excludes("c.md"));
+        assert!(!config.excludes("other/sub/c.md"));
+        assert!(!config.excludes("docs/sub/d.md"));
+        let any = excluding(&["**/c.md"]);
+        assert!(any.excludes("c.md"));
+        assert!(any.excludes("./c.md"));
+        assert!(any.excludes("a/b/c.md"));
+        assert!(!any.excludes("a/b/d.md"));
+        let tree = excluding(&["docs/**"]);
+        assert!(tree.excludes("docs/b.md"));
+        assert!(tree.excludes("./docs/sub/c.md"));
+        assert!(!tree.excludes("a.md"));
+    }
+
+    #[test]
+    fn c_39_question_mark_matches_one_character_within_a_segment() {
+        let config = excluding(&["?.md", "a?b.md"]);
+        assert!(config.excludes("a.md"));
+        assert!(config.excludes("./b.md"));
+        assert!(config.excludes("axb.md"));
+        assert!(!config.excludes("ab.md"));
+        assert!(!config.excludes(".md"));
+        assert!(!config.excludes("a/b.md"));
+        assert!(!config.excludes("d/a.md"));
+    }
+
+    #[test]
+    fn c_39_brackets_are_a_character_class() {
+        let config = excluding(&["[ab].md", "n[0-9].md"]);
+        assert!(config.excludes("a.md"));
+        assert!(config.excludes("b.md"));
+        assert!(config.excludes("./n7.md"));
+        assert!(!config.excludes("c.md"));
+        assert!(!config.excludes("[ab].md"));
+        assert!(!config.excludes("nx.md"));
+        assert!(!config.excludes("n10.md"));
+    }
+
+    #[test]
+    fn c_39_backslash_escapes_the_next_character() {
+        let star = excluding(&["\\*.md"]);
+        assert!(star.excludes("*.md"));
+        assert!(!star.excludes("a.md"));
+        let question = excluding(&["a\\?.md"]);
+        assert!(question.excludes("a?.md"));
+        assert!(!question.excludes("ab.md"));
+        let bracket = excluding(&["\\[a].md"]);
+        assert!(bracket.excludes("[a].md"));
+        assert!(!bracket.excludes("a.md"));
+    }
+
+    #[test]
+    fn c_41_invalid_pattern_makes_the_config_invalid() {
+        for entry in ["[a.md", "docs/[b.md", "a\\"] {
+            let text = format!("exclude = [\"a.md\", {}]\n", Value::String(entry.into()));
+            assert_eq!(
+                Config::parse(&text).err(),
+                Some(format!("invalid pattern in 'exclude': '{entry}'")),
+                "{text:?}"
+            );
+        }
+        // The TOML text of AC-62.
+        assert_eq!(
+            Config::parse("exclude = [\"[a.md\"]\n").err().as_deref(),
+            Some("invalid pattern in 'exclude': '[a.md'")
+        );
     }
 
     #[test]

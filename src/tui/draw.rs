@@ -32,7 +32,7 @@ const HELP: [&str; 17] = [
     "p                add preset terms",
     "r                run lint",
     "f                select files",
-    "t                write todo.md",
+    "t                write TODO file",
     ":w :q :wq :q!    save/quit",
     "Ctrl+S/Ctrl+C    save/quit",
     "?                this help",
@@ -90,7 +90,7 @@ fn hint_line(app: &App) -> String {
         (Modal::Input(_) | Modal::Quit | Modal::Delete | Modal::Presets, ..) => {
             "Enter apply  Esc cancel"
         }
-        (_, 0, _) => "j/k scroll  r run  f files  t todo.md  ? help  q quit",
+        (_, 0, _) => "j/k scroll  r run  f files  t todo  ? help  q quit",
         (_, 1, _) => "j/k move  h/l box  a add  e edit  d delete  p presets  ? help  q quit",
         (_, _, None) => "j/k move  Space toggle  s severity  l/Enter options  ? help  q quit",
         (_, _, Some(_)) => "j/k move  i/Enter edit  x reset  h/Esc back  ? help",

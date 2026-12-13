@@ -3,23 +3,50 @@
 mod common;
 
 use common::{Run, Sandbox, out};
+use regex::Regex;
 
 const A_BAD: &str = "# A\n### B\n";
 const A_FINDING: &str = "a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]\n";
 const A_TODO: &str = "# md-lint TODO\n\n## a.md\n\n- [ ] a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]\n";
 const NO_FINDINGS: &str = "# md-lint TODO\n\nNo findings.\n";
 
-fn todo(sandbox: &Sandbox, file: &str) -> Option<String> {
-    sandbox.read(file)
+/// Names of the files directly in the sandbox that match `pattern`, sorted.
+fn names_matching(sandbox: &Sandbox, pattern: &str) -> Vec<String> {
+    let pattern = Regex::new(pattern).unwrap();
+    let mut names: Vec<String> = std::fs::read_dir(sandbox.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| pattern.is_match(name))
+        .collect();
+    names.sort();
+    names
+}
+
+/// The content of the one TODO file `todo-<time>.md` of FR-1 (the time is unknown, so the
+/// file is found by name); panics unless exactly one such file exists.
+fn todo_file(sandbox: &Sandbox) -> String {
+    let names = names_matching(sandbox, r"^todo-\d{8}T\d{6}\.md$");
+    assert_eq!(
+        names.len(),
+        1,
+        "expected one todo-<time>.md, found {names:?}"
+    );
+    sandbox.read(&names[0]).unwrap()
+}
+
+/// Files matching `todo-*.md` (AC-4, AC-8: none may exist).
+fn todo_globbed(sandbox: &Sandbox) -> Vec<String> {
+    names_matching(sandbox, r"^todo-.*\.md$")
 }
 
 #[test]
-fn ac_1_todo_writes_todo_md_and_keeps_stdout_and_exit_code() {
+fn ac_1_todo_writes_todo_time_md_and_keeps_stdout_and_exit_code() {
     let sandbox = Sandbox::new("todo_output_ac_1");
     sandbox.write("a.md", A_BAD);
     let run = sandbox.run(&["--rule", "heading-hierarchy", "--todo", "a.md"]);
     assert_eq!(run, out(A_FINDING, 1));
-    assert_eq!(todo(&sandbox, "todo.md").as_deref(), Some(A_TODO));
+    assert_eq!(todo_file(&sandbox), A_TODO);
+    assert_eq!(sandbox.read("todo.md"), None);
 }
 
 #[test]
@@ -43,10 +70,8 @@ fn ac_2_groups_findings_by_file_and_skips_clean_files() {
     );
     assert_eq!(run, out(&stdout, 1));
     assert_eq!(
-        todo(&sandbox, "todo.md").as_deref(),
-        Some(
-            "# md-lint TODO\n\n## a.md\n\n- [ ] a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]\n\n## b.md\n\n- [ ] b.md:2:1: error: empty heading [heading-hierarchy]\n- [ ] b.md:3:1: error: heading level skipped (2 -> 4) [heading-hierarchy]\n"
-        )
+        todo_file(&sandbox),
+        "# md-lint TODO\n\n## a.md\n\n- [ ] a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]\n\n## b.md\n\n- [ ] b.md:2:1: error: empty heading [heading-hierarchy]\n- [ ] b.md:3:1: error: heading level skipped (2 -> 4) [heading-hierarchy]\n"
     );
 }
 
@@ -56,7 +81,7 @@ fn ac_3_no_findings_writes_no_findings() {
     sandbox.write("a.md", "# A\n## B\n");
     let run = sandbox.run(&["--rule", "heading-hierarchy", "--todo", "a.md"]);
     assert_eq!(run, out("", 0));
-    assert_eq!(todo(&sandbox, "todo.md").as_deref(), Some(NO_FINDINGS));
+    assert_eq!(todo_file(&sandbox), NO_FINDINGS);
 }
 
 #[test]
@@ -72,19 +97,25 @@ fn ac_4_todo_file_writes_to_named_file_only() {
         "a.md",
     ]);
     assert_eq!(run, out(A_FINDING, 1));
-    assert_eq!(todo(&sandbox, "out/tasks.md").as_deref(), Some(A_TODO));
-    assert_eq!(todo(&sandbox, "todo.md"), None);
+    assert_eq!(sandbox.read("out/tasks.md").as_deref(), Some(A_TODO));
+    assert_eq!(todo_globbed(&sandbox), Vec::<String>::new());
 }
 
 #[test]
 fn ac_5_existing_todo_file_is_overwritten() {
     let sandbox = Sandbox::new("todo_output_ac_5");
     sandbox
-        .write("todo.md", "old\n")
+        .write("out.md", "old\n")
         .write("a.md", "# A\n## B\n");
-    let run = sandbox.run(&["--rule", "heading-hierarchy", "--todo", "a.md"]);
+    let run = sandbox.run(&[
+        "--rule",
+        "heading-hierarchy",
+        "--todo-file",
+        "out.md",
+        "a.md",
+    ]);
     assert_eq!(run, out("", 0));
-    assert_eq!(todo(&sandbox, "todo.md").as_deref(), Some(NO_FINDINGS));
+    assert_eq!(sandbox.read("out.md").as_deref(), Some(NO_FINDINGS));
 }
 
 #[test]
@@ -123,7 +154,7 @@ fn ac_7_todo_file_written_despite_runtime_error() {
             code: Some(2),
         }
     );
-    assert_eq!(todo(&sandbox, "todo.md").as_deref(), Some(A_TODO));
+    assert_eq!(todo_file(&sandbox), A_TODO);
 }
 
 #[test]
@@ -132,5 +163,18 @@ fn ac_8_no_todo_file_without_the_options() {
     sandbox.write("a.md", A_BAD);
     let run = sandbox.run(&["--rule", "heading-hierarchy", "a.md"]);
     assert_eq!(run, out(A_FINDING, 1));
-    assert_eq!(todo(&sandbox, "todo.md"), None);
+    assert_eq!(todo_globbed(&sandbox), Vec::<String>::new());
+    assert_eq!(sandbox.read("todo.md"), None);
+}
+
+#[test]
+fn ac_9_fr_10_default_config_excludes_todo_files() {
+    let sandbox = Sandbox::empty("todo_output_ac_9");
+    let init = sandbox.run(&["--init"]);
+    assert_eq!(init.code, Some(0), "{init:?}");
+    sandbox
+        .write("a.md", "# A\n## B\n")
+        .write("todo-20261213T102030.md", A_BAD);
+    let run = sandbox.run(&["--rule", "heading-hierarchy", "."]);
+    assert_eq!(run, out("", 0));
 }

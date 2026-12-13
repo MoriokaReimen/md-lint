@@ -11,8 +11,9 @@
 #
 # An unknown rule, an unknown key or a value of the wrong type is an error (exit code 2).
 
-# Files that are not linted (displayed path, compared as plain strings). todo.md is md-lint's own --todo output.
-exclude = ["todo.md"]
+# Files that are not linted (glob patterns matched against the displayed path).
+# todo-*.md is md-lint's own --todo output.
+exclude = ["todo-*.md"]
 
 # Acronyms such as "RAG" must be spelled out at first use.
 # Known acronyms come from a built-in list and from [[acronyms]] at the end of this file.

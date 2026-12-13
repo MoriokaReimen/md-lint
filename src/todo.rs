@@ -25,6 +25,15 @@ pub fn render(findings: &[Finding]) -> String {
     text
 }
 
+/// The name of the TODO file written by `--todo` and by the TUI's `t` key (spec
+/// `todo-output` FR-1, spec `tui` FR-31): `todo-<time>.md`, where `<time>` is the current
+/// local time in ISO 8601 basic format `YYYYMMDDTHHMMSS`, e.g. `todo-20261213T102030.md`.
+pub fn default_file_name() -> String {
+    chrono::Local::now()
+        .format("todo-%Y%m%dT%H%M%S.md")
+        .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

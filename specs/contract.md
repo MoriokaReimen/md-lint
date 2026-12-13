@@ -65,8 +65,10 @@ Each feature spec defines one rule; its rule ID is the feature name.
 
   An invalid configuration prints `md-lint: <file>: invalid config: <detail>` to stderr and exits with code 2 without linting. For an unknown rule `<detail>` is `unknown rule '<rule-id>'`; for an unknown key it is `unknown key '<dotted.key>'`.
 - C-28: `--rule` (C-11) runs a rule even when the configuration sets `enabled = false` for it.
-- C-39: The configuration may have a top-level key `exclude`, an array of strings. A file (C-4, C-5) is not linted, and does not count as linted, when its displayed path (C-6) with every leading `./` removed equals an entry of `exclude` with every leading `./` removed. Entries are compared as plain strings: no glob patterns and no other path normalization.
+- C-39: The configuration may have a top-level key `exclude`, an array of strings. A file (C-4, C-5) is not linted, and does not count as linted, when its displayed path (C-6) with every leading `./` removed matches an entry of `exclude` with every leading `./` removed.
+  Each entry is a glob pattern: `*` and `?` match within one path segment, `**` matches across directories, `[...]` is a character class, `{a,b}` matches either alternative and `\` escapes the next character. An entry without these characters matches only the identical path. No other path normalization is done.
 - C-40: An `exclude` value that is not an array of strings makes the configuration invalid (C-27) with `<detail>` = `invalid value for 'exclude': expected array of strings`.
+- C-41: An `exclude` entry that is not a valid glob pattern makes the configuration invalid (C-27) with `<detail>` = `invalid pattern in 'exclude': '<entry>'`.
 
 ### Execution
 - C-34: md-lint runs on a tokio multi-thread runtime (`#[tokio::main]`).

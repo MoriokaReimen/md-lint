@@ -184,7 +184,7 @@ impl App {
     ///
     /// - `config`: the `--config` value; `None` means `.md-lint.toml` (FR-4).
     /// - `dir`: the current directory. Every relative path (configuration, lint targets,
-    ///   `todo.md`) is resolved against it, but shown and written to the screen
+    ///   `todo-<time>.md`) is resolved against it, but shown and written to the screen
     ///   without it, exactly as on the command line.
     /// - `targets`: the PATH arguments; an empty list means `.` (FR-1).
     ///
@@ -326,8 +326,13 @@ impl App {
     }
 
     /// Checks `path` by removing every `exclude` entry that matches it, or unchecks it by
-    /// appending it without leading `./` (FR-77). Other entries stay (FR-80).
+    /// appending it without leading `./` (FR-77). Other entries stay (FR-80). A file matched
+    /// by a pattern entry stays as it is and the status line names the entry (FR-84).
     fn toggle_file(&mut self, path: &str) {
+        if let Some(entry) = self.config.excluding_pattern(path) {
+            self.status = format!("excluded by pattern '{entry}'");
+            return;
+        }
         let mut exclude = self.config.exclude.clone();
         if self.config.excludes(path) {
             exclude.retain(|entry| trim_dot_slash(entry) != trim_dot_slash(path));
@@ -340,8 +345,13 @@ impl App {
     }
 
     /// Unchecks every file when all are checked, else checks every file, toggling them
-    /// one by one in list order (FR-78).
+    /// one by one in list order (FR-78). Files matched by a pattern entry are left out
+    /// (FR-84).
     fn toggle_all(&mut self, files: &[String]) {
+        let files: Vec<&String> = files
+            .iter()
+            .filter(|path| self.config.excluding_pattern(path).is_none())
+            .collect();
         let check = files.iter().any(|path| self.config.excludes(path));
         for path in files {
             if self.config.excludes(path) == check {
@@ -825,16 +835,17 @@ impl App {
         self.run = Some(receiver);
     }
 
-    /// Writes the findings of the last run to `todo.md` (FR-31).
+    /// Writes the findings of the last run to `todo-<time>.md` (FR-31).
     fn write_todo(&mut self) {
         let Some(outcome) = &self.outcome else {
             self.status = "no lint results yet".to_string();
             return;
         };
-        let written = std::fs::write(self.dir.join("todo.md"), todo::render(&outcome.findings));
+        let name = todo::default_file_name();
+        let written = std::fs::write(self.dir.join(&name), todo::render(&outcome.findings));
         self.status = match written {
-            Ok(()) => "wrote todo.md".to_string(),
-            Err(error) => format!("md-lint: todo.md: {}", io_reason(&error)),
+            Ok(()) => format!("wrote {name}"),
+            Err(error) => format!("md-lint: {name}: {}", io_reason(&error)),
         };
     }
 
@@ -1796,8 +1807,20 @@ mod tests {
         );
     }
 
+    /// Names of the TODO files `todo-<time>.md` (todo-output FR-1) in `tmp`, sorted.
+    fn todo_files(tmp: &Tmp) -> Vec<String> {
+        let pattern = regex::Regex::new(r"^todo-\d{8}T\d{6}\.md$").unwrap();
+        let mut names: Vec<String> = std::fs::read_dir(&tmp.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| pattern.is_match(name))
+            .collect();
+        names.sort();
+        names
+    }
+
     #[tokio::test(flavor = "multi_thread")]
-    async fn ac_18_fr_31_t_writes_todo_md() {
+    async fn ac_18_fr_31_t_writes_todo_time_md() {
         let tmp = Tmp::new("ac_18");
         tmp.write("a.md", A_BAD);
         let mut app = tmp.app(&["a.md"]);
@@ -1808,11 +1831,14 @@ mod tests {
             "{}",
             status(&app)
         );
-        assert_eq!(tmp.read("todo.md"), None);
+        assert_eq!(todo_files(&tmp), Vec::<String>::new());
         ch(&mut app, 'r');
         finish_run(&mut app);
         ch(&mut app, 't');
-        assert!(status(&app).contains("wrote todo.md"), "{}", status(&app));
+        let names = todo_files(&tmp);
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert!(!tmp.0.join("todo.md").exists());
+        assert_status(&app, &format!("wrote {}", names[0]));
         // What `md-lint --todo a.md` writes in that directory: the default-settings run,
         // linted by absolute path here and shown relative to the directory.
         let path = tmp.0.join("a.md").to_string_lossy().into_owned();
@@ -1823,7 +1849,7 @@ mod tests {
             expected.contains(&format!("- [ ] {A_FINDING}\n")),
             "{expected}"
         );
-        assert_eq!(tmp.read("todo.md"), Some(expected));
+        assert_eq!(tmp.read(&names[0]), Some(expected));
     }
 
     // --- Saving (FR-32 to FR-35) ---
@@ -2556,6 +2582,8 @@ mod tests {
         assert_shows(&app, "a/e/d            add/edit/delete entry");
         assert_shows(&app, "p                add preset terms");
         assert_shows(&app, "f                select files");
+        assert_shows(&app, "t                write TODO file");
+        assert!(!shows(&app, "todo.md"), "{}", screen(&app).join("\n"));
     }
 
     // --- Help box (FR-61 to FR-65) ---
@@ -2884,7 +2912,7 @@ mod tests {
     // --- File selection (FR-74 to FR-82, FR-46, FR-51) ---
 
     /// The Lint tab key-hint line (FR-46).
-    const LINT_HINT: &str = "j/k scroll  r run  f files  t todo.md  ? help  q quit";
+    const LINT_HINT: &str = "j/k scroll  r run  f files  t todo  ? help  q quit";
     /// The key-hint line while the `Files` popup is open (FR-46).
     const FILES_HINT: &str = "j/k move  Space toggle  a all  Esc close";
     /// The comment line before an added `exclude` key (FR-82).
@@ -3125,6 +3153,55 @@ mod tests {
     }
 
     #[test]
+    fn ac_60_fr_84_space_on_a_pattern_matched_file_changes_nothing() {
+        let tmp = Tmp::new("ac_60");
+        let config = "exclude = [\"*.md\"]\n";
+        let mut app = files_popup(&tmp, config);
+        assert_shows(&app, "[ ] ./a.md");
+        assert_shows(&app, "[ ] ./b.md");
+        press(&mut app, KeyCode::Char(' '));
+        assert_status(&app, "excluded by pattern '*.md'");
+        assert_shows(&app, "[ ] ./a.md");
+        ctrl(&mut app, 's');
+        // Saving adds the FR-70 header; `exclude` itself is unchanged.
+        assert_eq!(
+            tmp.read(".md-lint.toml"),
+            Some(format!("{CONFIG_HEADER}{config}"))
+        );
+    }
+
+    #[test]
+    fn fr_84_names_the_first_matching_pattern_entry() {
+        let tmp = Tmp::new("fr_84_first");
+        let config = "exclude = [\"b.md\", \"?.md\", \"*.md\"]\n";
+        let mut app = files_popup(&tmp, config);
+        press(&mut app, KeyCode::Char(' '));
+        assert_status(&app, "excluded by pattern '?.md'");
+        assert_shows(&app, "[ ] ./a.md");
+    }
+
+    #[test]
+    fn fr_84_a_leaves_pattern_matched_files_unchanged() {
+        let tmp = Tmp::new("fr_84_a");
+        // `a.md` is matched by a pattern, `b.md` only by a plain entry (FR-77, FR-78).
+        let config = "exclude = [\"a*.md\", \"b.md\"]\n";
+        let mut app = files_popup(&tmp, config);
+        assert_shows(&app, "[ ] ./a.md");
+        assert_shows(&app, "[ ] ./b.md");
+        ch(&mut app, 'a');
+        assert_shows(&app, "[ ] ./a.md");
+        assert_shows(&app, "[x] ./b.md");
+        ctrl(&mut app, 's');
+        assert_eq!(tmp.config(".md-lint.toml").exclude, ["a*.md"]);
+        // Ignoring `a.md`, every file is checked, so the second `a` unchecks `b.md`.
+        ch(&mut app, 'a');
+        assert_shows(&app, "[ ] ./a.md");
+        assert_shows(&app, "[ ] ./b.md");
+        ctrl(&mut app, 's');
+        assert_eq!(tmp.config(".md-lint.toml").exclude, ["a*.md", "b.md"]);
+    }
+
+    #[test]
     fn fr_78_a_appends_in_list_order() {
         let tmp = Tmp::new("fr_78_order");
         let mut app = files_popup(&tmp, "");
@@ -3184,6 +3261,7 @@ mod tests {
             assert!(!shows(&app, "Files"), "{}", screen(&app).join("\n"));
             assert!(!shows(&app, "Linting..."));
             assert!(!tmp.0.join("todo.md").exists());
+            assert_eq!(todo_files(&tmp), Vec::<String>::new());
             assert_eq!(hint_line(&app), LINT_HINT);
         }
     }
