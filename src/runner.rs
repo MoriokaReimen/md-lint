@@ -117,7 +117,13 @@ pub fn check_documents(docs: &[Document], settings: &Settings) -> Vec<Finding> {
 /// unsorted. `shown` is the displayed path of `dir`. A directory that cannot be read gives
 /// an error entry under its own displayed path; the walk goes on with the others.
 /// Symbolic links to directories are not followed, so a link cycle cannot repeat files.
-fn walk(dir: &Path, shown: &str, targets: &mut Vec<(String, Result<String, String>)>) {
+/// `dot_dirs` also enters directories whose name starts with `.` (spec `tui` FR-83).
+fn walk(
+    dir: &Path,
+    shown: &str,
+    dot_dirs: bool,
+    targets: &mut Vec<(String, Result<String, String>)>,
+) {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) => {
@@ -127,12 +133,13 @@ fn walk(dir: &Path, shown: &str, targets: &mut Vec<(String, Result<String, Strin
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
+        let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        if name.starts_with('.') && !(dot_dirs && is_dir) {
             continue;
         }
         let shown = format!("{shown}/{name}");
-        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            walk(&entry.path(), &shown, targets);
+        if is_dir {
+            walk(&entry.path(), &shown, dot_dirs, targets);
         } else if name.ends_with(".md") {
             targets.push((shown.clone(), Ok(shown)));
         }
@@ -142,7 +149,7 @@ fn walk(dir: &Path, shown: &str, targets: &mut Vec<(String, Result<String, Strin
 /// Expands one PATH argument into the files to lint, or the runtime error for it. Files
 /// and errors found in a directory are in byte-wise order of their displayed path
 /// (contract C-7). `path` is looked up under `base` but displayed without it.
-fn expand_path(base: &Path, path: &str) -> Vec<Result<String, String>> {
+fn expand_path(base: &Path, path: &str, dot_dirs: bool) -> Vec<Result<String, String>> {
     let metadata = match std::fs::metadata(base.join(path)) {
         Ok(metadata) => metadata,
         Err(error) => return vec![Err(format!("{path}: {}", io_reason(&error)))],
@@ -155,16 +162,21 @@ fn expand_path(base: &Path, path: &str) -> Vec<Result<String, String>> {
         trimmed => trimmed,
     };
     let mut targets = Vec::new();
-    walk(&base.join(path), shown.trim_end_matches('/'), &mut targets);
+    walk(
+        &base.join(path),
+        shown.trim_end_matches('/'),
+        dot_dirs,
+        &mut targets,
+    );
     targets.sort_by(|a, b| a.0.cmp(&b.0));
     targets.into_iter().map(|(_, target)| target).collect()
 }
 
 /// Expands the PATH arguments in command-line order (contract C-7).
-fn expand(base: &Path, paths: &[String]) -> Vec<Result<String, String>> {
+fn expand(base: &Path, paths: &[String], dot_dirs: bool) -> Vec<Result<String, String>> {
     paths
         .iter()
-        .flat_map(|path| expand_path(base, path))
+        .flat_map(|path| expand_path(base, path, dot_dirs))
         .collect()
 }
 
@@ -172,7 +184,14 @@ fn expand(base: &Path, paths: &[String]) -> Vec<Result<String, String>> {
 /// (contract C-6). A PATH that does not exist or a directory that cannot be read adds
 /// nothing. Excluded files (contract C-39) are listed too (spec `tui` FR-74).
 pub fn files(base: &Path, paths: &[String]) -> Vec<String> {
-    expand(base, paths).into_iter().flatten().collect()
+    expand(base, paths, false).into_iter().flatten().collect()
+}
+
+/// [`files`] in TUI mode (spec `tui` FR-83): the search of a directory also enters
+/// directories whose name starts with `.`; files whose name starts with `.` are still
+/// skipped. Order and displayed paths are as in [`files`].
+pub fn tui_files(base: &Path, paths: &[String]) -> Vec<String> {
+    expand(base, paths, true).into_iter().flatten().collect()
 }
 
 /// Reads and lints one target. At most as many targets as the semaphore has permits are
@@ -209,13 +228,19 @@ async fn lint_target(
 /// results are collected in lint order, so the outcome does not depend on scheduling
 /// (contract C-38).
 pub async fn lint(paths: &[String], settings: Arc<Settings>) -> Outcome {
-    lint_in(Path::new(""), paths, settings).await
+    lint_in(Path::new(""), paths, settings, false).await
 }
 
 /// [`lint`] with every PATH looked up under `base` (empty for the current directory).
 /// Files excluded by the configuration (contract C-39) are skipped.
 /// Paths in findings and error messages stay as given, without `base` (spec `tui` FR-28).
-pub async fn lint_in(base: &Path, paths: &[String], settings: Arc<Settings>) -> Outcome {
+/// `dot_dirs` also searches directories whose name starts with `.` (spec `tui` FR-83).
+pub async fn lint_in(
+    base: &Path,
+    paths: &[String],
+    settings: Arc<Settings>,
+    dot_dirs: bool,
+) -> Outcome {
     let parallelism = std::thread::available_parallelism().map_or(1, usize::from);
     let permits = Arc::new(Semaphore::new(parallelism));
     // Excluded files are neither linted nor counted (contract C-39).
@@ -224,7 +249,7 @@ pub async fn lint_in(base: &Path, paths: &[String], settings: Arc<Settings>) -> 
             .as_ref()
             .is_ok_and(|path| settings.config.excludes(path))
     };
-    let tasks: Vec<_> = expand(base, paths)
+    let tasks: Vec<_> = expand(base, paths, dot_dirs)
         .into_iter()
         .filter(|target| !excluded(target))
         .enumerate()
@@ -327,5 +352,65 @@ mod tests {
         let error = std::io::Error::from_raw_os_error(2);
         assert_eq!(io_reason(&error), "No such file or directory");
         assert_eq!(io_reason(&std::io::Error::other("plain")), "plain");
+    }
+
+    /// A temporary directory unique to one test; removed on drop.
+    struct Tmp(PathBuf);
+
+    impl Tmp {
+        fn new(name: &str, files: &[&str]) -> Tmp {
+            let dir =
+                std::env::temp_dir().join(format!("md-lint-runner-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            for file in files {
+                let path = dir.join(file);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, "# A\n").unwrap();
+            }
+            std::fs::create_dir_all(&dir).unwrap();
+            Tmp(dir)
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const DOT_FILES: [&str; 5] = [
+        "a.md",
+        ".hidden.md",
+        ".docs/b.md",
+        ".docs/.c.md",
+        ".docs/.deep/d.md",
+    ];
+
+    #[test]
+    fn fr_83_tui_walk_enters_dot_directories_but_skips_dot_files() {
+        let tmp = Tmp::new("fr_83_tui", &DOT_FILES);
+        assert_eq!(
+            tui_files(&tmp.0, &[".".to_string()]),
+            ["./.docs/.deep/d.md", "./.docs/b.md", "./a.md"]
+        );
+        assert_eq!(
+            tui_files(&tmp.0, &["a.md".to_string(), ".docs/".to_string()]),
+            ["a.md", ".docs/.deep/d.md", ".docs/b.md"]
+        );
+    }
+
+    #[test]
+    fn fr_83_tui_walk_lists_a_named_dot_file_like_files() {
+        let tmp = Tmp::new("fr_83_named", &DOT_FILES);
+        assert_eq!(
+            tui_files(&tmp.0, &[".hidden.md".to_string()]),
+            [".hidden.md"]
+        );
+    }
+
+    #[test]
+    fn fr_83_c_5_plain_walk_still_skips_dot_directories() {
+        let tmp = Tmp::new("fr_83_plain", &DOT_FILES);
+        assert_eq!(files(&tmp.0, &[".".to_string()]), ["./a.md"]);
     }
 }

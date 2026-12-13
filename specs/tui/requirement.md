@@ -13,6 +13,8 @@ generated: { by: claude-code/claude-opus-5-5, at: "2026-12-13T18:00:00Z" }
 
 Overrides contract C-8: in TUI mode PATH is optional and defaults to `.`.
 
+Overrides contract C-5 (FR-83): in TUI mode directories whose name starts with `.` are searched too.
+
 ## Functional Requirements
 
 ### Start and exit
@@ -206,6 +208,7 @@ These keys work when no text input, prompt or popup is open, in addition to the 
 - FR-80: Entries of `exclude` that match no file of the list are kept unchanged.
 - FR-81: `r` (FR-28) lints only the files not excluded by the configuration as currently edited, so the summary line (FR-29) counts only those files.
 - FR-82: Saving writes `exclude` as a top-level array of strings. When saving adds the key, it goes before the first table and is preceded by the comment line `# Files that md-lint does not lint (paths as shown in the TUI).` When `exclude` becomes empty, the key is removed.
+- FR-83: In TUI mode, the search of a directory target (contract C-5) also enters directories whose name starts with `.`, both for the `Files` popup (FR-74) and for `r` (FR-28). Files whose name starts with `.` are still skipped. Outside TUI mode contract C-5 applies unchanged.
 
 In the acceptance criteria, `<config header>` stands for the text of FR-70 including the empty line (`# md-lint configuration file, written by md-lint --tui.\n# Each [rules.<rule-id>] table configures one rule. A key that is not set uses its default.\n# [[terms]]: word-lint reports each variant and suggests the preferred term.\n# [[acronyms]]: acronym-definition treats each name as defined, with its expansion.\n\n`).
 
@@ -274,6 +277,7 @@ The TUI is tested with its state driven by key events and rendered to a `ratatui
 - AC-56 (FR-79, FR-46): Given `a.md` and an empty `md-lint.toml`, when `3`, `f` are sent, then the key-hint line is `j/k move  Space toggle  a all  Esc close`; after `1`, the screen still shows `Files`; after `q`, no screen line contains `Files` and the Lint tab key-hint line is `j/k scroll  r run  f files  t todo.md  ? help  q quit`.
 - AC-57 (FR-81, contract C-39): Given `a.md` and `docs/b.md`, each `"# A\n### B\n"`, and `md-lint.toml` = `"exclude = [\"./a.md\", \"docs/b.md\"]\n"`, when `md-lint .` runs, then stdout is empty and exit code is 0; when `md-lint a.md docs` runs, stdout is empty and exit code is 0.
 - AC-58 (contract C-40): Given `md-lint.toml` = `"exclude = \"a.md\"\n"` and `a.md`, when `md-lint a.md` runs, then stderr is `md-lint: md-lint.toml: invalid config: invalid value for 'exclude': expected array of strings` and exit code is 2.
+- AC-59 (FR-83, FR-74, FR-81): Given `a.md`, `.docs/b.md` and `.hidden.md`, each `"# A\n### B\n"`, and an empty `md-lint.toml`, when `md-lint --tui` starts and `3`, `f` are sent, then the screen shows `[x] ./.docs/b.md` and `[x] ./a.md` and no line contains `.hidden.md`; after `Esc`, `r` and the run finishes, the summary line is `2 errors, 2 warnings in 2 files`. When `md-lint .` runs, stdout contains no line with `.docs/b.md`.
 
 ## Out of Scope
 - Mouse support and custom key bindings.

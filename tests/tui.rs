@@ -1,9 +1,9 @@
 //! Integration tests for spec `tui`: the `--tui` checks that happen before the screen
 //! opens. Stdin and stdout are not terminals here, so the TUI itself never starts; its
-//! behaviour (AC-4 to AC-20, AC-22 to AC-40, AC-42 to AC-56) is unit-tested in
-//! `src/tui/mod.rs` (FR-70 to FR-73 helpers in `src/tui/edit.rs`), AC-41 in
-//! `src/tui/help.rs`. AC-21 is a manual check. AC-57 and AC-58 (contract C-39, C-40)
-//! drive the plain CLI run.
+//! behaviour (AC-4 to AC-20, AC-22 to AC-40, AC-42 to AC-56, the TUI part of AC-59) is
+//! unit-tested in `src/tui/mod.rs` (FR-70 to FR-73 helpers in `src/tui/edit.rs`), AC-41
+//! in `src/tui/help.rs`. AC-21 is a manual check. AC-57, AC-58 (contract C-39, C-40) and
+//! the plain-run part of AC-59 (FR-83) drive the plain CLI run.
 
 mod common;
 
@@ -163,4 +163,15 @@ fn c_40_exclude_with_a_non_string_entry_is_invalid() {
             "md-lint: md-lint.toml: invalid config: invalid value for 'exclude': expected array of strings\n"
         )
     );
+}
+
+#[test]
+fn ac_59_fr_83_c_5_plain_run_skips_dot_directories() {
+    let sandbox = Sandbox::new("tui_ac_59");
+    sandbox
+        .write("a.md", A_BAD)
+        .write(".docs/b.md", A_BAD)
+        .write(".hidden.md", A_BAD)
+        .write("md-lint.toml", "");
+    assert_eq!(sandbox.run(&["."]), out(&a_bad_findings("./a.md"), 1));
 }
