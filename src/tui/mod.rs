@@ -68,6 +68,8 @@ enum Modal {
     Delete,
     /// The prompt of FR-67.
     Presets,
+    /// The prompt of FR-88.
+    Fix,
     /// A text input.
     Input(Input),
     /// The command input of FR-41 with the text typed after `:`.
@@ -372,6 +374,7 @@ impl App {
             Modal::Quit => self.quit_prompt_key(code),
             Modal::Delete => self.delete_prompt_key(code),
             Modal::Presets => self.presets_prompt_key(code),
+            Modal::Fix => self.fix_prompt_key(code),
             Modal::Input(input) => self.modal = self.input_key(input, code),
             Modal::Command(text) => self.command_key(text, code),
             Modal::Help => self.help_key(code),
@@ -939,14 +942,50 @@ impl App {
                 }
                 self.modal = Modal::Files(rows, 0);
             }
+            KeyCode::Char('F') => self.modal = Modal::Fix,
             KeyCode::Char('t') => self.write_todo(),
             _ => {}
         }
     }
 
-    /// Starts a lint run on the targets with the edited configuration, saved or not
-    /// (FR-28). A run already in flight is dropped.
-    fn run_lint(&mut self) {
+    /// A key while the prompt of FR-88 is open.
+    fn fix_prompt_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Char('y') => self.fix_files(),
+            KeyCode::Char('n') | KeyCode::Esc => {}
+            _ => self.modal = Modal::Fix,
+        }
+    }
+
+    /// Fixes the files a run would lint with the edited configuration, then starts a
+    /// run (FR-89). The status line says how many files were written, or names the first
+    /// file that could not be written (FR-90).
+    fn fix_files(&mut self) {
+        let settings = match self.settings() {
+            Ok(settings) => settings,
+            Err(message) => return self.status = format!("md-lint: {message}"),
+        };
+        let (mut written, mut failure) = (0, None);
+        for path in runner::tui_files(&self.dir, &self.targets) {
+            if settings.config.excludes(&path) {
+                continue;
+            }
+            match runner::fix_file(&self.dir, &path, &settings) {
+                Ok(fixes) => written += usize::from(fixes > 0),
+                Err(reason) => {
+                    failure.get_or_insert(format!("cannot fix {path}: {reason}"));
+                }
+            }
+        }
+        self.status = failure.unwrap_or(format!("fixed {written} files"));
+        self.run_lint();
+    }
+
+    /// The prepared settings of a run: the edited configuration, saved or not (FR-28).
+    ///
+    /// # Errors
+    /// Returns the message of the first rule that cannot be prepared.
+    fn settings(&self) -> Result<Settings, String> {
         let mut config = self.config.clone();
         config.dir = self.dir.join(self.config_dir());
         // The preset terms of a created file are not in `doc` yet (FR-66).
@@ -956,10 +995,17 @@ impl App {
             config,
             only: Vec::new(),
         };
-        if let Err(message) = settings.prepare() {
-            self.status = format!("md-lint: {message}");
-            return;
-        }
+        settings.prepare()?;
+        Ok(settings)
+    }
+
+    /// Starts a lint run on the targets with the edited configuration, saved or not
+    /// (FR-28). A run already in flight is dropped.
+    fn run_lint(&mut self) {
+        let settings = match self.settings() {
+            Ok(settings) => settings,
+            Err(message) => return self.status = format!("md-lint: {message}"),
+        };
         let (sender, receiver) = oneshot::channel();
         let (dir, targets) = (self.dir.clone(), self.targets.clone());
         tokio::spawn(async move {
@@ -2718,6 +2764,7 @@ mod tests {
         assert_shows(&app, "a/e/d            add/edit/delete entry");
         assert_shows(&app, "p                add preset terms");
         assert_shows(&app, "f                select files");
+        assert_shows(&app, "F                fix files");
         assert_shows(&app, "t                write TODO file");
         assert!(!shows(&app, "todo.md"), "{}", screen(&app).join("\n"));
     }
@@ -3048,7 +3095,7 @@ mod tests {
     // --- File selection (FR-74 to FR-82, FR-46, FR-51) ---
 
     /// The Lint tab key-hint line (FR-46).
-    const LINT_HINT: &str = "j/k scroll  r run  f files  t todo  ? help  q quit";
+    const LINT_HINT: &str = "j/k scroll  r run  f files  F fix  t todo  ? help  q quit";
     /// The key-hint line while the `Files` popup is open (FR-46).
     const FILES_HINT: &str = "j/k move  Space toggle  a all  Esc close";
     /// The comment line before an added `exclude` key (FR-82).
@@ -3972,5 +4019,138 @@ mod tests {
         assert_shows(&app, "[x] b.md");
         ctrl(&mut app, 's');
         assert!(!has_exclude_key(&tmp), "{:?}", tmp.read(".md-lint.toml"));
+    }
+
+    // --- Fixing files (FR-88 to FR-90) ---
+
+    const UNSPACED: &str = "# A\n\n##B\n";
+    const SPACED: &str = "# A\n\n## B\n";
+    const FIX_PROMPT: &str = "Fix files in place? (y/n)";
+
+    /// The TUI started without PATH on `a.md` = `UNSPACED` and `.md-lint.toml` = `config`.
+    fn fix_app(tmp: &Tmp, config: &str) -> App {
+        tmp.write("a.md", UNSPACED).write(".md-lint.toml", config);
+        tmp.app(&[])
+    }
+
+    #[test]
+    fn ac_73_fr_88_fr_46_f_opens_the_fix_prompt_and_n_or_esc_closes_it() {
+        let tmp = Tmp::new("ac_73");
+        let mut app = fix_app(&tmp, "");
+        for close in [KeyCode::Char('n'), KeyCode::Esc] {
+            ch(&mut app, 'F');
+            assert_shows(&app, "Confirm");
+            assert_shows(&app, FIX_PROMPT);
+            press(&mut app, close);
+            assert!(
+                !shows(&app, "Fix files in place?"),
+                "{}",
+                screen(&app).join("\n")
+            );
+            assert_eq!(tmp.read("a.md").as_deref(), Some(UNSPACED));
+        }
+        assert!(app.is_running());
+    }
+
+    #[test]
+    fn fr_88_f_opens_the_prompt_only_in_the_lint_tab() {
+        let tmp = Tmp::new("fr_88_tab");
+        let mut app = fix_app(&tmp, "");
+        for tab in ['2', '3'] {
+            ch(&mut app, tab);
+            ch(&mut app, 'F');
+            assert!(!shows(&app, FIX_PROMPT), "{}", screen(&app).join("\n"));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_74_fr_89_fr_90_y_fixes_the_files_and_starts_a_run() {
+        let tmp = Tmp::new("ac_74");
+        let mut app = fix_app(&tmp, "");
+        tmp.write("b.md", "# B\n");
+        ch(&mut app, 'F');
+        ch(&mut app, 'y');
+        assert_eq!(tmp.read("a.md").as_deref(), Some(SPACED));
+        assert_eq!(tmp.read("b.md").as_deref(), Some("# B\n"));
+        assert_status(&app, "fixed 1 files");
+        assert!(!shows(&app, FIX_PROMPT), "{}", screen(&app).join("\n"));
+        assert_shows(&app, "Linting...");
+        finish_run(&mut app);
+        assert!(
+            !shows(&app, "not followed by a space"),
+            "{}",
+            screen(&app).join("\n")
+        );
+        assert!(summary(&app).ends_with("in 2 files"), "{}", summary(&app));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_75_fr_89_excluded_files_are_not_fixed() {
+        let tmp = Tmp::new("ac_75");
+        let mut app = fix_app(&tmp, "exclude = [\"docs/**\"]\n");
+        std::fs::create_dir(tmp.0.join("docs")).unwrap();
+        tmp.write("docs/b.md", UNSPACED);
+        ch(&mut app, 'F');
+        ch(&mut app, 'y');
+        assert_eq!(tmp.read("a.md").as_deref(), Some(SPACED));
+        assert_eq!(tmp.read("docs/b.md").as_deref(), Some(UNSPACED));
+        assert_status(&app, "fixed 1 files");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_76_fr_89_fix_uses_the_edited_configuration() {
+        let tmp = Tmp::new("ac_76");
+        let mut app = fix_app(&tmp, "");
+        ch(&mut app, '3');
+        select_rule(&mut app, "syntax-lint");
+        press(&mut app, KeyCode::Char(' '));
+        ch(&mut app, '1');
+        ch(&mut app, 'F');
+        ch(&mut app, 'y');
+        assert_eq!(tmp.read("a.md").as_deref(), Some(UNSPACED));
+        assert_status(&app, "fixed 0 files");
+    }
+
+    // Unix-only: the test makes the file read-only through Unix permission bits.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ac_77_fr_90_unwritable_file_is_named_in_the_status_line() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = Tmp::new("ac_77");
+        let mut app = fix_app(&tmp, "");
+        let path = tmp.0.join("a.md");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+        // AC-77 holds for a user who is not root; root can write a read-only file.
+        if std::fs::OpenOptions::new().append(true).open(&path).is_ok() {
+            return;
+        }
+        ch(&mut app, 'F');
+        ch(&mut app, 'y');
+        assert_status(&app, "cannot fix ./a.md: Permission denied");
+        assert_eq!(tmp.read("a.md").as_deref(), Some(UNSPACED));
+    }
+
+    // Unix-only, as AC-77.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn fr_90_other_files_are_still_fixed_and_the_first_failure_is_shown() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = Tmp::new("fr_90_others");
+        let mut app = fix_app(&tmp, "");
+        tmp.write("b.md", UNSPACED).write("c.md", UNSPACED);
+        for file in ["a.md", "c.md"] {
+            let mode = std::fs::Permissions::from_mode(0o444);
+            std::fs::set_permissions(tmp.0.join(file), mode).unwrap();
+        }
+        let path = tmp.0.join("a.md");
+        if std::fs::OpenOptions::new().append(true).open(&path).is_ok() {
+            return;
+        }
+        ch(&mut app, 'F');
+        ch(&mut app, 'y');
+        assert_status(&app, "cannot fix ./a.md: Permission denied");
+        assert!(!status(&app).contains("c.md"), "{}", status(&app));
+        assert_eq!(tmp.read("b.md").as_deref(), Some(SPACED));
+        assert_eq!(tmp.read("c.md").as_deref(), Some(UNSPACED));
     }
 }

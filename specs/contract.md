@@ -3,7 +3,7 @@ type: Contract
 title: App-wide contract
 description: CLI conventions, output format, exit codes and configuration that every md-lint rule must follow.
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: "2026-12-13T18:00:00Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-13T14:21:55Z" }
 ---
 
 # App-wide contract
@@ -29,6 +29,7 @@ Each feature spec defines one rule; its rule ID is the feature name.
 ### Rules and options
 - C-10: Every rule is enabled by default.
 - C-11: `--rule <RULE-ID>` may be given more than once. When given, only the named rules run.
+- C-42: `--fix` makes a lint run edit the input files before it lints them (spec [auto-fix](auto-fix/requirement.md)). Without `--fix`, md-lint never changes an input file.
 - C-12: An unknown rule ID in `--rule` prints `md-lint: unknown rule '<RULE-ID>'` to stderr and exits with code 2 without linting.
 
 ### Output
@@ -101,7 +102,6 @@ Each feature spec defines one rule; its rule ID is the feature name.
 - Criteria use `--rule <feature-name>` so other rules do not add findings.
 
 ## Out of Scope
-- Automatic fixing of findings.
 - Output formats other than C-13 (JSON, SARIF).
 - Inline comments that disable rules.
 - Reading Markdown from stdin.

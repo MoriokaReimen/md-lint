@@ -28,6 +28,7 @@ fn ac_1_help_lists_every_option() {
         "--rule <RULE-ID>",
         "--todo",
         "--todo-file <FILE>",
+        "--fix",
         "--list-rules",
         "--tui",
         "--init",
@@ -58,8 +59,8 @@ fn ac_2_short_help() {
 #[test]
 fn ac_3_version() {
     let sandbox = Sandbox::new("cui_ac_3");
-    assert_eq!(sandbox.run(&["--version"]), out("md-lint 0.1.0\n", 0));
-    assert_eq!(sandbox.run(&["-V"]), out("md-lint 0.1.0\n", 0));
+    assert_eq!(sandbox.run(&["--version"]), out("md-lint 0.2.0\n", 0));
+    assert_eq!(sandbox.run(&["-V"]), out("md-lint 0.2.0\n", 0));
 }
 
 #[test]

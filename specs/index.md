@@ -37,4 +37,5 @@ A feature spec overrides one of them only by saying so.
 * [Command-line interface](cui/requirement.md) - Parse command-line arguments and provide help, version, rule listing and the switch into TUI mode.
 * [Dictionary in the configuration file](config-dictionary/requirement.md) - Keep the dictionary terms and acronyms in the configuration file, and ship a preset dictionary of at least 3000 terms.
 * [Terminal user interface](tui/requirement.md) - Interactive terminal mode for editing the configuration and its dictionary, choosing the files and directories to lint and running lint on the edited settings.
+* [Automatic fixing](auto-fix/requirement.md) - Option --fix edits the input files to repair the few findings that have exactly one safe repair, then reports the findings that are left.
 * [Default configuration file generation](init/requirement.md) - Option --init, or a finished lint run, writes the default .md-lint.toml when it does not exist yet.

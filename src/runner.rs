@@ -8,6 +8,7 @@ use tokio::sync::Semaphore;
 use crate::config::{Config, RuleConfig};
 use crate::document::Document;
 use crate::finding::{self, Finding};
+use crate::fix::fix_text;
 use crate::rules::{self, Rule};
 
 /// What a run lints with: the configuration and the `--rule` selection.
@@ -205,6 +206,26 @@ pub fn files(base: &Path, paths: &[String]) -> Vec<String> {
 /// skipped. Order and displayed paths are as in [`files`].
 pub fn tui_files(base: &Path, paths: &[String]) -> Vec<String> {
     expand(base, paths, true).into_iter().flatten().collect()
+}
+
+/// Fixes the file `path` under `base` in place (spec `auto-fix` FR-2 to FR-8) with
+/// `settings` (already prepared). Returns the number of fixes made; with zero fixes the
+/// file is not written. A file that cannot be read as UTF-8 has zero fixes: the lint
+/// run that follows reports it.
+///
+/// # Errors
+/// Returns the reason (see [`io_reason`]) when the fixed file cannot be written.
+pub fn fix_file(base: &Path, path: &str, settings: &Settings) -> Result<usize, String> {
+    let file = base.join(path);
+    let Ok(text) = std::fs::read_to_string(&file) else {
+        return Ok(0);
+    };
+    let (fixed, fixes) = fix_text(&text, settings);
+    if fixes > 0 {
+        // Written in place, so a read-only file fails (FR-10).
+        std::fs::write(&file, fixed).map_err(|error| io_reason(&error))?;
+    }
+    Ok(fixes)
 }
 
 /// Reads and lints one target. At most as many targets as the semaphore has permits are

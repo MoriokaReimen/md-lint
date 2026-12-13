@@ -3,7 +3,7 @@ type: Requirement
 title: Command-line interface
 description: Parse command-line arguments and provide help, version, rule listing and the switch into TUI mode.
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: "2026-12-12T12:21:19Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-13T14:21:55Z" }
 ---
 
 # Command-line interface
@@ -18,6 +18,7 @@ This spec adds the commands that are not lint runs and states the exact usage er
 - FR-2: `-h` or `--help` prints help to stdout and exits with code 0. The help starts with the line `Usage: md-lint [OPTIONS] [PATH]...` and lists every option:
   - `--config <FILE>` and `--rule <RULE-ID>`;
   - `--todo` and `--todo-file <FILE>`;
+  - `--fix` (spec [auto-fix](../auto-fix/requirement.md));
   - `--list-rules`, `--tui` and `--init`;
   - `-h, --help` and `-V, --version`.
 - FR-3: `-V` or `--version` prints `md-lint <version>` to stdout, where `<version>` is the `version` in `Cargo.toml`, and exits with code 0.
@@ -31,10 +32,10 @@ This spec adds the commands that are not lint runs and states the exact usage er
 - AC-1 (FR-1, FR-2): When `md-lint --help`, then:
   - stdout starts with `Usage: md-lint [OPTIONS] [PATH]...`;
   - stdout contains each of `--config <FILE>`, `--rule <RULE-ID>`, `--todo` and `--todo-file <FILE>`;
-  - stdout contains each of `--list-rules`, `--tui`, `-h, --help` and `-V, --version`;
+  - stdout contains each of `--fix`, `--list-rules`, `--tui`, `-h, --help` and `-V, --version`;
   - exit code is 0.
 - AC-2 (FR-2): When `md-lint -h`, then stdout starts with `Usage: md-lint [OPTIONS] [PATH]...` and exit code is 0.
-- AC-3 (FR-3): Given `Cargo.toml` version `0.1.0`, when `md-lint --version`, then stdout is `md-lint 0.1.0` and exit code is 0.
+- AC-3 (FR-3): Given `Cargo.toml` version `0.2.0`, when `md-lint --version`, then stdout is `md-lint 0.2.0` and exit code is 0.
 - AC-4 (FR-4): Given an empty directory, when `md-lint --list-rules`, then stdout is
   ```text
   acronym-definition
