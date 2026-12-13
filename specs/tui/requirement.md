@@ -3,7 +3,7 @@ type: Requirement
 title: Terminal user interface
 description: Interactive terminal mode for editing the configuration and its dictionary, choosing the files and directories to lint and running lint on the edited settings.
 status: draft
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-13T14:12:31Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-13T14:21:55Z" }
 ---
 
 # Terminal user interface
@@ -26,7 +26,7 @@ Overrides contract C-5 (FR-83): in TUI mode directories whose name starts with `
 ### Start and exit
 - FR-1: `--tui` runs the TUI with the PATH arguments as lint targets, or `.` when there are none.
 - FR-2: When stdin or stdout is not a terminal, md-lint prints `md-lint: --tui needs a terminal` to stderr and exits with code 2.
-- FR-3: `--tui` together with `--rule`, `--todo` or `--todo-file` prints `md-lint: --tui cannot be combined with <option>` to stderr, naming the first such option on the command line, and exits with code 2.
+- FR-3: `--tui` together with `--rule`, `--todo`, `--todo-file` or `--fix` prints `md-lint: --tui cannot be combined with <option>` to stderr, naming the first such option on the command line, and exits with code 2.
 - FR-4: The configuration file is the `--config` file, or `.md-lint.toml` in the current directory. If it does not exist the TUI starts with defaults and the preset terms (FR-66) and creates the file on save (overrides contract C-25 in TUI mode).
 - FR-5: (Removed: the dictionary is part of the configuration file, spec [config-dictionary](../config-dictionary/requirement.md).)
 - FR-6: An invalid configuration (contract C-27, config-dictionary FR-3 to FR-5) prints the same stderr message as a lint run and exits with code 2 before the screen opens.
@@ -99,7 +99,7 @@ These keys work when no text input, prompt or popup is open, in addition to the 
   - Config tab, left pane: `j/k move  Space toggle  s severity  l/Enter options  ? help  q quit`
   - Config tab, right pane: `j/k move  i/Enter edit  x reset  h/Esc back  ? help`
   - Dictionary tab: `j/k move  h/l box  a add  e edit  d delete  p presets  ? help  q quit`
-  - Lint tab: `j/k scroll  r run  f files  t todo  ? help  q quit`
+  - Lint tab: `j/k scroll  r run  f files  F fix  t todo  ? help  q quit`
   - `Files` popup (FR-74): `j/k move  Space toggle  a all  Esc close`
   - A text input or prompt is open: `Enter apply  Esc cancel`
 - FR-47: In the rule list, `[x]` is green and `[ ]` is dark gray; the severity `error` is red and `warning` is yellow. The selected row of every list is drawn reversed.
@@ -121,6 +121,7 @@ These keys work when no text input, prompt or popup is open, in addition to the 
   p                add preset terms
   r                run lint
   f                select files
+  F                fix files
   t                write TODO file
   :w :q :wq :q!    save/quit
   Ctrl+S/Ctrl+C    save/quit
@@ -268,6 +269,11 @@ In the acceptance criteria, `<config header>` stands for the text of FR-70 inclu
 
 `# md-lint configuration file, written by md-lint --tui.\n# Each [rules.<rule-id>] table configures one rule. A key that is not set uses its default.\n# [[terms]]: word-lint reports each variant and suggests the preferred term.\n# [[acronyms]]: acronym-definition treats each name as defined, with its expansion.\n\n`
 
+### Fixing files
+- FR-88: In the Lint tab, `F` opens the prompt `Fix files in place? (y/n)` (FR-50). `n` and `Esc` close it without changing a file.
+- FR-89: In that prompt, `y` fixes the files that `r` would lint (FR-81, FR-83) as spec [auto-fix](../auto-fix/requirement.md) FR-2 to FR-8 define, with the configuration as currently edited, and then starts a run (FR-28).
+- FR-90: After the fixes the status line shows `fixed <n> files`, where `<n>` is the number of files written. When a file cannot be written, it shows `cannot fix <path>: <reason>` for the first such file instead, with `<reason>` as in FR-35; the other files are still fixed.
+
 ## Acceptance Criteria
 The TUI is tested with its state driven by key events and rendered to a `ratatui` `TestBackend` of 80×24 cells in a temporary directory. "Screen shows X" means some screen line contains X.
 
@@ -373,7 +379,7 @@ The TUI is tested with its state driven by key events and rendered to a `ratatui
 
 ### Look
 - AC-29 (FR-46):
-  - Given no `.md-lint.toml`, when the TUI starts, then the second-to-last screen line contains `j/k scroll  r run  f files  t todo  ? help  q quit`.
+  - Given no `.md-lint.toml`, when the TUI starts, then the second-to-last screen line contains `j/k scroll  r run  f files  F fix  t todo  ? help  q quit`.
   - After `3`, it contains `j/k move  Space toggle  s severity  l/Enter options  ? help  q quit`.
   - After `2`, it contains `j/k move  h/l box  a add  e edit  d delete  p presets  ? help  q quit`.
   - After `2` and `a`, it contains `Enter apply  Esc cancel`.
@@ -489,7 +495,7 @@ The TUI is tested with its state driven by key events and rendered to a `ratatui
 - AC-56 (FR-79, FR-46):
   - Given `a.md` and an empty `.md-lint.toml`, when `1` and `f` are sent, then the key-hint line is `j/k move  Space toggle  a all  Esc close`.
   - After `3`, the screen still shows `Files`.
-  - After `q`, no screen line contains `Files` and the Lint tab key-hint line is `j/k scroll  r run  f files  t todo  ? help  q quit`.
+  - After `q`, no screen line contains `Files` and the Lint tab key-hint line is `j/k scroll  r run  f files  F fix  t todo  ? help  q quit`.
 - AC-57 (FR-81, contract C-39):
   - Given `a.md` and `docs/b.md`, each `"# A\n### B\n"`, and `.md-lint.toml` = `"exclude = [\"./a.md\", \"docs/b.md\"]\n"`.
   - When `md-lint .` runs, then stdout is empty and exit code is 0.
@@ -547,16 +553,30 @@ The TUI is tested with its state driven by key events and rendered to a `ratatui
   - Given `d[1]/a.md` and an empty `.md-lint.toml`, when `1`, `f`, `j`, `Space` and `Ctrl+S` are sent, then the screen shows `[ ] d[1]/` and `[ ] a.md`, and the `exclude` value of `.md-lint.toml`, read as TOML, is the one string `d\[1\]/**`.
   - Then `md-lint --rule heading-hierarchy .` runs with `a.md` = `"# A\n### B\n"` in `d[1]`: stdout is empty and exit code is 0.
 
+### Fixing files in the TUI
+- AC-73 (FR-88, FR-46):
+  - Given `a.md` = `"# A\n\n##B\n"` and an empty `.md-lint.toml`, when `md-lint --tui` starts and `F` is sent, then the screen shows `Confirm` and `Fix files in place? (y/n)`.
+  - After `n`, no screen line contains `Fix files in place?` and `a.md` is still `"# A\n\n##B\n"`. The same holds after `F` and `Esc`.
+- AC-74 (FR-89, FR-90):
+  - Given `a.md` = `"# A\n\n##B\n"`, `b.md` = `"# B\n"` and an empty `.md-lint.toml`, when `md-lint --tui` starts and `F`, `y` are sent, then `a.md` is `"# A\n\n## B\n"`, `b.md` is unchanged and the status line shows `fixed 1 files`.
+  - When the run finishes, no screen line contains `not followed by a space` and the summary line ends with `in 2 files`.
+- AC-75 (FR-89):
+  - Given `a.md` and `docs/b.md`, each `"# A\n\n##B\n"`, and `.md-lint.toml` = `"exclude = [\"docs/**\"]\n"`, when `md-lint --tui` starts and `F`, `y` are sent, then `a.md` is `"# A\n\n## B\n"`, `docs/b.md` is unchanged and the status line shows `fixed 1 files`.
+- AC-76 (FR-89):
+  - Given `a.md` = `"# A\n\n##B\n"` and an empty `.md-lint.toml`, when `md-lint --tui` starts and `3` is sent, `syntax-lint` is selected and disabled with `Space`, and then `1`, `F`, `y` are sent, then `a.md` is unchanged and the status line shows `fixed 0 files`.
+- AC-77 (FR-90): Given `a.md` = `"# A\n\n##B\n"` made read-only (Unix, not root) and an empty `.md-lint.toml`, when `md-lint --tui` starts and `F`, `y` are sent, then the status line shows `cannot fix ./a.md: Permission denied`.
+- AC-78 (FR-3): When `md-lint --tui --fix a.md`, then stderr is `md-lint: --tui cannot be combined with --fix` and exit code is 2.
+
 ## Out of Scope
 - Collapsing and expanding directory rows.
 - Directory rows for directories without a file row.
 - Mouse support and custom key bindings.
 - Vim counts (`5j`), operators (`dd`), visual mode, `/` search and command history.
 - Colors or themes chosen by the user.
-- Editing Markdown files or jumping from a finding to an editor.
+- Editing Markdown files other than by FR-88 to FR-90, or jumping from a finding to an editor.
 - Repairing an invalid configuration or dictionary inside the TUI.
 - Adding lint targets inside the TUI beyond the PATH arguments; only files under them can be checked or unchecked.
-- Directories or comments per entry in `exclude`.
+- Comments per entry in `exclude`.
 - Filtering or sorting findings.
 - Help texts for the Dictionary or Lint tab, translated help texts, and inserting the example into the input.
 - Comments for each `[[terms]]` or `[[acronyms]]` entry, wrapping long comment lines, and updating a comment when a description changes.

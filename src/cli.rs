@@ -43,6 +43,10 @@ pub struct Args {
     #[arg(long, value_name = "FILE")]
     pub todo_file: Option<String>,
 
+    /// Fix the findings that have one safe repair in the input files, then lint
+    #[arg(long)]
+    pub fix: bool,
+
     /// Print every rule ID and exit
     #[arg(long)]
     pub list_rules: bool,
@@ -89,17 +93,54 @@ async fn execute(args: Args) -> Result<ExitCode, String> {
         print!("{}", rule_list(&config));
         return Ok(ExitCode::SUCCESS);
     }
+    lint_run(args, config).await
+}
+
+/// Runs a lint run with `config`: fixes the files first with `--fix` (spec `auto-fix`
+/// FR-1), prints the findings and writes the TODO file and a missing configuration file.
+///
+/// # Errors
+/// Returns the message of a bad argument, of a rule that cannot be prepared, or of a
+/// TODO or configuration file that cannot be written.
+async fn lint_run(args: Args, config: Config) -> Result<ExitCode, String> {
     check_lint_args(&args)?;
     let mut settings = Settings {
         config,
         only: args.rules,
     };
     settings.prepare()?;
+    let fix_failed = args.fix && !fix_files(&args.paths, &settings);
     let outcome = runner::lint(&args.paths, Arc::new(settings)).await;
     let code = report(&outcome);
     write_todo(args.todo, args.todo_file, &outcome)?;
+    if fix_failed {
+        // Exit code 2 (auto-fix FR-10), so no configuration file is created (init FR-8).
+        return Ok(ExitCode::from(2));
+    }
     create_missing_config(args.config.is_some(), &outcome)?;
     Ok(code)
+}
+
+/// Fixes the files `paths` expand to, except the excluded ones, before the lint (spec
+/// `auto-fix` FR-1, FR-2). Prints `md-lint: fixed <path> (<n> fixes)` for each file
+/// written (FR-9) and `md-lint: <path>: <reason>` for each that cannot be written
+/// (FR-10) to stderr. Returns whether every fixed file was written.
+fn fix_files(paths: &[String], settings: &Settings) -> bool {
+    let mut written = true;
+    for path in runner::files(Path::new(""), paths) {
+        if settings.config.excludes(&path) {
+            continue;
+        }
+        match runner::fix_file(Path::new(""), &path, settings) {
+            Ok(0) => {}
+            Ok(fixes) => eprintln!("md-lint: fixed {path} ({fixes} fixes)"),
+            Err(reason) => {
+                eprintln!("md-lint: {path}: {reason}");
+                written = false;
+            }
+        }
+    }
+    written
 }
 
 /// Checks the arguments of a lint run: every `--rule` names a known rule and at least one
@@ -144,11 +185,11 @@ fn write_todo(todo: bool, todo_file: Option<String>, outcome: &Outcome) -> Resul
 }
 
 /// The first option on the command line that `--tui` cannot be combined with (spec `tui`
-/// FR-3): `--rule`, `--todo` or `--todo-file`, also in the `--option=value` form.
+/// FR-3): `--rule`, `--todo`, `--todo-file` or `--fix`, also in the `--option=value` form.
 fn tui_conflict(args: impl Iterator<Item = String>) -> Option<String> {
     args.take_while(|arg| arg != "--")
         .filter_map(|arg| arg.split('=').next().map(str::to_string))
-        .find(|arg| matches!(arg.as_str(), "--rule" | "--todo" | "--todo-file"))
+        .find(|arg| matches!(arg.as_str(), "--rule" | "--todo" | "--todo-file" | "--fix"))
 }
 
 /// Runs TUI mode (spec `cui` FR-8, spec `tui` FR-1 to FR-8) and returns exit code 0
@@ -158,7 +199,7 @@ fn tui_conflict(args: impl Iterator<Item = String>) -> Option<String> {
 /// Returns the message of FR-3, of an invalid configuration (FR-6), of
 /// FR-2, or of a terminal I/O failure, in that order of checks.
 fn run_tui(args: Args) -> Result<ExitCode, String> {
-    if !args.rules.is_empty() || args.todo || args.todo_file.is_some() {
+    if !args.rules.is_empty() || args.todo || args.todo_file.is_some() || args.fix {
         let option = tui_conflict(std::env::args().skip(1)).unwrap_or_default();
         return Err(format!("--tui cannot be combined with {option}"));
     }
@@ -338,6 +379,23 @@ mod tests {
         let first = conflict(&["--todo-file=t.md", "--tui", "--rule", "x", "--todo"]);
         assert_eq!(first.as_deref(), Some("--todo-file"));
         assert_eq!(conflict(&["--tui", "--", "--todo"]), None);
+    }
+
+    #[test]
+    fn tui_fr_3_fix_is_a_conflicting_option() {
+        let conflict = |args: &[&str]| tui_conflict(args.iter().map(|arg| arg.to_string()));
+        assert_eq!(conflict(&["--tui", "--fix"]).as_deref(), Some("--fix"));
+        let first = conflict(&["--fix", "--tui", "--todo"]);
+        assert_eq!(first.as_deref(), Some("--fix"));
+        let first = conflict(&["--tui", "--rule", "x", "--fix"]);
+        assert_eq!(first.as_deref(), Some("--rule"));
+    }
+
+    #[test]
+    fn auto_fix_fr_1_fix_option_is_a_flag() {
+        let args = Args::try_parse_from(["md-lint", "--fix", "a.md"]).unwrap();
+        assert_eq!(args.paths, ["a.md"]);
+        assert!(Args::try_parse_from(["md-lint", "--fix=1", "a.md"]).is_err());
     }
 
     #[test]

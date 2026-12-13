@@ -1,7 +1,7 @@
 //! Integration tests for spec `tui`: the `--tui` checks that happen before the screen
 //! opens. Stdin and stdout are not terminals here, so the TUI itself never starts; its
 //! behaviour (AC-4 to AC-20, AC-22 to AC-40, AC-42 to AC-56, the TUI part of AC-59, AC-60,
-//! the TUI part of AC-63, AC-64, AC-65, the TUI parts of AC-66 and AC-72, AC-67 to AC-71)
+//! the TUI part of AC-63, AC-64, AC-65, the TUI parts of AC-66 and AC-72, AC-67 to AC-71, AC-73 to AC-77)
 //! is unit-tested in `src/tui/mod.rs` (FR-70 to FR-73 helpers in `src/tui/edit.rs`), AC-41
 //! in `src/tui/help.rs`. AC-21 is a manual check. AC-57, AC-58, AC-61, AC-62 (contract
 //! C-39 to C-41) and the plain-run parts of AC-59 (FR-83), AC-63, AC-66 and AC-72 drive the
@@ -62,6 +62,17 @@ fn ac_2_fr_3_names_the_first_conflicting_option() {
         sandbox.run(&["--tui", "--rule", "word-lint", "--todo"]),
         err("md-lint: --tui cannot be combined with --rule\n")
     );
+}
+
+#[test]
+fn ac_78_fr_3_tui_cannot_be_combined_with_fix() {
+    let sandbox = Sandbox::new("tui_ac_78");
+    sandbox.write("a.md", "# A\n\n##B\n");
+    assert_eq!(
+        sandbox.run(&["--tui", "--fix", "a.md"]),
+        err("md-lint: --tui cannot be combined with --fix\n")
+    );
+    assert_eq!(sandbox.read("a.md").as_deref(), Some("# A\n\n##B\n"));
 }
 
 #[test]

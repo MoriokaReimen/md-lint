@@ -18,7 +18,7 @@ use crate::runner::Outcome;
 const TABS: [&str; 3] = ["[1] Lint", "[2] Dictionary", "[3] Config"];
 
 /// The lines of the `Keys` popup (FR-51).
-const HELP: [&str; 17] = [
+const HELP: [&str; 18] = [
     "1/2/3 Tab S-Tab  switch tab",
     "j/k Down/Up      move",
     "g/G Home/End     first/last",
@@ -32,6 +32,7 @@ const HELP: [&str; 17] = [
     "p                add preset terms",
     "r                run lint",
     "f                select files",
+    "F                fix files",
     "t                write TODO file",
     ":w :q :wq :q!    save/quit",
     "Ctrl+S/Ctrl+C    save/quit",
@@ -87,10 +88,10 @@ fn hint_line(app: &App) -> String {
     let text = match (&app.modal, app.tab, app.option) {
         (Modal::Command(text), ..) => return format!(":{text}_"),
         (Modal::Files(..), ..) => "j/k move  Space toggle  a all  Esc close",
-        (Modal::Input(_) | Modal::Quit | Modal::Delete | Modal::Presets, ..) => {
+        (Modal::Input(_) | Modal::Quit | Modal::Delete | Modal::Presets | Modal::Fix, ..) => {
             "Enter apply  Esc cancel"
         }
-        (_, 0, _) => "j/k scroll  r run  f files  t todo  ? help  q quit",
+        (_, 0, _) => "j/k scroll  r run  f files  F fix  t todo  ? help  q quit",
         (_, 1, _) => "j/k move  h/l box  a add  e edit  d delete  p presets  ? help  q quit",
         (_, _, None) => "j/k move  Space toggle  s severity  l/Enter options  ? help  q quit",
         (_, _, Some(_)) => "j/k move  i/Enter edit  x reset  h/Esc back  ? help",
@@ -330,6 +331,7 @@ fn popup(app: &App, frame: &mut Frame, area: Rect) {
         Modal::Quit => ("Confirm", vec![QUIT_PROMPT.to_string()], 60),
         Modal::Delete => ("Confirm", vec![delete_prompt(app)], 60),
         Modal::Presets => ("Confirm", vec!["Add preset terms? (y/n)".to_string()], 60),
+        Modal::Fix => ("Confirm", vec!["Fix files in place? (y/n)".to_string()], 60),
         // The `_` marks the cursor, which is always at the end of the text.
         Modal::Input(input) => ("Input", vec![format!("{}{}_", input.label, input.text)], 60),
         Modal::Help => ("Keys", HELP.map(String::from).to_vec(), 40),
