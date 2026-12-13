@@ -1,5 +1,5 @@
 # md-lint preset dictionary (spec config-dictionary FR-7 to FR-10).
-# The TUI writes these terms into md-lint.toml (spec tui FR-66 to FR-69).
+# The TUI writes these terms into .md-lint.toml (spec tui FR-66 to FR-69).
 
 # Japanese katakana words with a final long vowel (JIS Z 8301, 外来語の表記)
 

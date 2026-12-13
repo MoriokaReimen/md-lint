@@ -7,12 +7,12 @@ use common::{Run, Sandbox, out};
 const ARGS: &[&str] = &["--rule", "paragraph-nesting", "a.md"];
 
 /// Runs `md-lint --rule paragraph-nesting a.md` on `markdown`, with `config` as
-/// `md-lint.toml` when it is not empty.
+/// `.md-lint.toml` when it is not empty.
 fn lint(name: &str, config: &str, markdown: &str) -> Run {
     let sandbox = Sandbox::new(name);
     sandbox.write("a.md", markdown);
     if !config.is_empty() {
-        sandbox.write("md-lint.toml", config);
+        sandbox.write(".md-lint.toml", config);
     }
     sandbox.run(ARGS)
 }

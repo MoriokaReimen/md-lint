@@ -82,7 +82,7 @@ fn ac_7_max_paragraphs_sets_the_limit() {
     let sandbox = Sandbox::new("hca_ac_7");
     sandbox
         .write(
-            "md-lint.toml",
+            ".md-lint.toml",
             "[rules.heading-content-alignment]\nmax_paragraphs = 1\n",
         )
         .write("a.md", "# A\n\np1\n\np2\n");

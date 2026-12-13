@@ -5,11 +5,11 @@ mod common;
 use common::{Run, Sandbox, out};
 
 /// Runs `md-lint --rule markup-noise a.md` with `a.md` = `text` and, when given,
-/// `md-lint.toml` = `config`.
+/// `.md-lint.toml` = `config`.
 fn lint(name: &str, config: Option<&str>, text: &str) -> Run {
     let sandbox = Sandbox::new(name);
     if let Some(config) = config {
-        sandbox.write("md-lint.toml", config);
+        sandbox.write(".md-lint.toml", config);
     }
     sandbox.write("a.md", text);
     sandbox.run(&["--rule", "markup-noise", "a.md"])

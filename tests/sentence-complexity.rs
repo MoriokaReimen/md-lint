@@ -5,12 +5,12 @@ mod common;
 use common::{Sandbox, out};
 
 /// Runs `md-lint --rule sentence-complexity a.md` on `content`, with an optional
-/// `md-lint.toml`, and asserts the whole stdout, an empty stderr and exit code 0.
+/// `.md-lint.toml`, and asserts the whole stdout, an empty stderr and exit code 0.
 fn assert_lint(name: &str, config: Option<&str>, content: &str, stdout: &str) {
     let sandbox = Sandbox::new(name);
     sandbox.write("a.md", content);
     if let Some(config) = config {
-        sandbox.write("md-lint.toml", config);
+        sandbox.write(".md-lint.toml", config);
     }
     assert_eq!(
         sandbox.run(&["--rule", "sentence-complexity", "a.md"]),

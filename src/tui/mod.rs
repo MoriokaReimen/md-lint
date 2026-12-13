@@ -29,7 +29,7 @@ use crate::runner::{self, Outcome, Settings, io_reason};
 use crate::todo;
 
 /// The configuration file used when `--config` is not given (FR-4).
-const DEFAULT_CONFIG: &str = "md-lint.toml";
+const DEFAULT_CONFIG: &str = ".md-lint.toml";
 
 /// The prompt of FR-14.
 const QUIT_PROMPT: &str = "Unsaved changes. Save before quitting? (y/n/Esc)";
@@ -182,7 +182,7 @@ impl App {
     /// Loads the configuration and returns the TUI in its start state: Lint tab, first rule
     /// selected, no unsaved changes (spec `tui` FR-1, FR-4, FR-6, FR-66, FR-84).
     ///
-    /// - `config`: the `--config` value; `None` means `md-lint.toml` (FR-4).
+    /// - `config`: the `--config` value; `None` means `.md-lint.toml` (FR-4).
     /// - `dir`: the current directory. Every relative path (configuration, lint targets,
     ///   `todo.md`) is resolved against it, but shown and written to the screen
     ///   without it, exactly as on the command line.
@@ -193,7 +193,7 @@ impl App {
     ///
     /// # Errors
     /// Returns the text printed after `md-lint: ` on stderr when the configuration is
-    /// invalid (FR-6), e.g. `md-lint.toml: invalid config: unknown rule 'nope'`.
+    /// invalid (FR-6), e.g. `.md-lint.toml: invalid config: unknown rule 'nope'`.
     pub fn new(config: Option<&str>, dir: &Path, targets: Vec<String>) -> Result<App, String> {
         let mut app = App {
             dir: dir.to_path_buf(),
@@ -928,7 +928,7 @@ mod tests {
     const CONFIG_HEADER: &str = "# md-lint configuration file, written by md-lint --tui.\n# Each [rules.<rule-id>] table configures one rule. A key that is not set uses its default.\n# [[terms]]: word-lint reports each variant and suggests the preferred term.\n# [[acronyms]]: acronym-definition treats each name as defined, with its expansion.\n\n";
     /// The body of the configuration saved by AC-7, AC-25 and AC-27 (FR-72, FR-73).
     const ACRONYM_DISABLED: &str = "# Acronyms such as RAG must be spelled out at first use. Known acronyms come from a built-in list and the [[acronyms]] of the configuration.\n[rules.acronym-definition]\n# Whether the rule runs (true or false).\nenabled = false\n";
-    const DICT_TITLE: &str = "Dictionary: md-lint.toml";
+    const DICT_TITLE: &str = "Dictionary: .md-lint.toml";
 
     /// `<config header>` followed by `body`.
     fn config_text(body: &str) -> String {
@@ -962,9 +962,9 @@ mod tests {
             App::new(None, &self.0, targets).unwrap()
         }
 
-        /// The TUI started on an empty `md-lint.toml`, so it has no preset terms (FR-66).
+        /// The TUI started on an empty `.md-lint.toml`, so it has no preset terms (FR-66).
         fn empty_app(&self, targets: &[&str]) -> App {
-            self.write("md-lint.toml", "");
+            self.write(".md-lint.toml", "");
             self.app(targets)
         }
 
@@ -1138,11 +1138,11 @@ mod tests {
     #[test]
     fn fr_6_invalid_config_is_an_error() {
         let tmp = Tmp::new("fr_6_config");
-        tmp.write("md-lint.toml", "[rules.nope]\n");
+        tmp.write(".md-lint.toml", "[rules.nope]\n");
         let error = App::new(None, &tmp.0, Vec::new()).err();
         assert_eq!(
             error.as_deref(),
-            Some("md-lint.toml: invalid config: unknown rule 'nope'")
+            Some(".md-lint.toml: invalid config: unknown rule 'nope'")
         );
     }
 
@@ -1150,13 +1150,13 @@ mod tests {
     fn fr_6_invalid_terms_are_an_error() {
         let tmp = Tmp::new("fr_6_dict");
         tmp.write(
-            "md-lint.toml",
+            ".md-lint.toml",
             "[[terms]]\npreferred = \"A\"\nvariants = [\"A\"]\n",
         );
         let error = App::new(None, &tmp.0, Vec::new()).err();
         assert_eq!(
             error.as_deref(),
-            Some("md-lint.toml: invalid config: duplicate term 'A'")
+            Some(".md-lint.toml: invalid config: duplicate term 'A'")
         );
     }
 
@@ -1180,7 +1180,7 @@ mod tests {
             "{}",
             status(&app)
         );
-        assert_eq!(tmp.read("md-lint.toml"), None);
+        assert_eq!(tmp.read(".md-lint.toml"), None);
     }
 
     // --- Layout and global keys (FR-9 to FR-14) ---
@@ -1270,7 +1270,7 @@ mod tests {
         ch(&mut app, 'q');
         ch(&mut app, 'n');
         assert!(!app.is_running());
-        assert_eq!(tmp.read("md-lint.toml"), None);
+        assert_eq!(tmp.read(".md-lint.toml"), None);
     }
 
     #[test]
@@ -1283,7 +1283,7 @@ mod tests {
         ch(&mut app, 'y');
         assert!(!app.is_running());
         assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
+            tmp.read(".md-lint.toml").as_deref(),
             Some(config_text(ACRONYM_DISABLED).as_str())
         );
     }
@@ -1291,7 +1291,7 @@ mod tests {
     #[test]
     fn fr_14_y_stays_when_the_save_fails() {
         let tmp = Tmp::new("fr_14_fail");
-        std::fs::create_dir(tmp.0.join("md-lint.toml")).unwrap();
+        std::fs::create_dir(tmp.0.join(".md-lint.toml")).unwrap();
         let mut app = tmp.app(&[]);
         ch(&mut app, '3');
         press(&mut app, KeyCode::Char(' '));
@@ -1362,11 +1362,11 @@ mod tests {
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
+            tmp.read(".md-lint.toml").as_deref(),
             Some(config_text(ACRONYM_DISABLED).as_str())
         );
         assert!(
-            status(&app).contains("saved md-lint.toml"),
+            status(&app).contains("saved .md-lint.toml"),
             "{}",
             status(&app)
         );
@@ -1391,7 +1391,7 @@ mod tests {
         assert_shows(&app, "max_tokens = 2000");
         assert!(!shows(&app, "max_tokens = 2000  (default)"));
         assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
+            tmp.read(".md-lint.toml").as_deref(),
             Some(config_text("# Sections that are too long or too short.\n[rules.section-size]\n# Most estimated tokens allowed in a section body.\nmax_tokens = 2000\n").as_str())
         );
     }
@@ -1485,7 +1485,7 @@ mod tests {
     fn ac_10_fr_19_fr_34_fr_71_reset_removes_the_key_and_the_empty_table() {
         let tmp = Tmp::new("ac_10");
         tmp.write(
-            "md-lint.toml",
+            ".md-lint.toml",
             "[rules.section-size]\nmax_tokens = 2000\n[rules.markup-noise]\nmax_blank_lines = 1 # keep\n",
         );
         let mut app = tmp.app(&[]);
@@ -1498,7 +1498,7 @@ mod tests {
         assert_shows(&app, "max_tokens = 1000  (default)");
         ctrl(&mut app, 's');
         assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
+            tmp.read(".md-lint.toml").as_deref(),
             Some(config_text("[rules.markup-noise]\nmax_blank_lines = 1 # keep\n").as_str())
         );
     }
@@ -1507,7 +1507,7 @@ mod tests {
     fn fr_34_fr_71_save_keeps_comments_and_untouched_keys() {
         let tmp = Tmp::new("fr_34");
         let config = "# top\n[rules.markup-noise]\nmax_blank_lines = 1 # keep\n\n[rules.section-size]\nmin_lines = 4\nmax_tokens = 2000\n";
-        tmp.write("md-lint.toml", config);
+        tmp.write(".md-lint.toml", config);
         let mut app = tmp.app(&[]);
         ch(&mut app, '3');
         // Toggle twice: the edited setting is back at its default, so nothing is added.
@@ -1515,7 +1515,7 @@ mod tests {
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
+            tmp.read(".md-lint.toml").as_deref(),
             Some(config_text(config).as_str())
         );
     }
@@ -1555,7 +1555,7 @@ mod tests {
         assert!(!shows(&app, "No terms."));
         ctrl(&mut app, 's');
         assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
+            tmp.read(".md-lint.toml").as_deref(),
             Some(
                 config_text(
                     "[[terms]]\npreferred = \"サーバー\"\nvariants = [\"サーバ\", \"server\"]\n"
@@ -1565,7 +1565,7 @@ mod tests {
         );
         assert_eq!(tmp.read("md-lint.dict.toml"), None);
         let status = status(&app);
-        assert!(status.contains("saved md-lint.toml"), "{status}");
+        assert!(status.contains("saved .md-lint.toml"), "{status}");
         assert!(!status.contains(','), "{status}");
         assert!(!unsaved(&app), "{}", tab_bar(&app));
     }
@@ -1609,7 +1609,7 @@ mod tests {
     #[test]
     fn fr_26_duplicate_variant_is_refused() {
         let tmp = Tmp::new("fr_26_variant");
-        tmp.write("md-lint.toml", DICT_A);
+        tmp.write(".md-lint.toml", DICT_A);
         let mut app = tmp.app(&[]);
         ch(&mut app, '2');
         ch(&mut app, 'a');
@@ -1643,7 +1643,7 @@ mod tests {
     #[test]
     fn ac_14_fr_24_fr_25_edit_and_delete_a_term() {
         let tmp = Tmp::new("ac_14");
-        tmp.write("md-lint.toml", DICT_A);
+        tmp.write(".md-lint.toml", DICT_A);
         let mut app = tmp.app(&[]);
         ch(&mut app, '2');
         assert_shows(&app, "A <- a");
@@ -1662,7 +1662,7 @@ mod tests {
     #[test]
     fn fr_25_n_and_esc_keep_the_term() {
         let tmp = Tmp::new("fr_25");
-        tmp.write("md-lint.toml", DICT_A);
+        tmp.write(".md-lint.toml", DICT_A);
         let mut app = tmp.app(&[]);
         ch(&mut app, '2');
         for key in [KeyCode::Char('n'), KeyCode::Esc] {
@@ -1723,8 +1723,8 @@ mod tests {
         finish_run(&mut app);
         assert_shows(&app, "in 1 files");
         assert!(!shows(&app, "[heading-hierarchy]"));
-        assert_eq!(tmp.read("md-lint.toml"), None);
-        assert!(!tmp.0.join("md-lint.toml").exists());
+        assert_eq!(tmp.read(".md-lint.toml"), None);
+        assert!(!tmp.0.join(".md-lint.toml").exists());
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1741,7 +1741,7 @@ mod tests {
             &app,
             "a.md:3:1: warning: 'サーバ' should be 'サーバー' [word-lint]",
         );
-        assert_eq!(tmp.read("md-lint.toml").as_deref(), Some(""));
+        assert_eq!(tmp.read(".md-lint.toml").as_deref(), Some(""));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1762,7 +1762,7 @@ mod tests {
         finish_run(&mut app);
         assert_shows(&app, "in 1 files");
         assert!(!shows(&app, finding));
-        assert_eq!(tmp.read("md-lint.toml").as_deref(), Some(""));
+        assert_eq!(tmp.read(".md-lint.toml").as_deref(), Some(""));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1831,15 +1831,18 @@ mod tests {
     #[test]
     fn ac_20_fr_35_save_failure_keeps_changes_unsaved() {
         let tmp = Tmp::new("ac_20");
-        // Ambiguity: AC-20 needs the TUI to start although `md-lint.toml` cannot be read
+        // Ambiguity: AC-20 needs the TUI to start although `.md-lint.toml` cannot be read
         // as a file; taken literally, a directory there does not stop the start.
-        std::fs::create_dir(tmp.0.join("md-lint.toml")).unwrap();
+        std::fs::create_dir(tmp.0.join(".md-lint.toml")).unwrap();
         let mut app = tmp.app(&[]);
         ch(&mut app, '3');
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         let status = status(&app);
-        assert!(status.starts_with("cannot save md-lint.toml: "), "{status}");
+        assert!(
+            status.starts_with("cannot save .md-lint.toml: "),
+            "{status}"
+        );
         assert!(unsaved(&app), "{}", tab_bar(&app));
         assert!(app.is_running());
     }
@@ -1847,15 +1850,15 @@ mod tests {
     #[test]
     fn fr_32_save_keeps_the_terms_of_the_config() {
         let tmp = Tmp::new("fr_32");
-        tmp.write("md-lint.toml", DICT_A);
+        tmp.write(".md-lint.toml", DICT_A);
         let mut app = tmp.app(&[]);
         ch(&mut app, '3');
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         let status = status(&app);
-        assert!(status.contains("saved md-lint.toml"), "{status}");
+        assert!(status.contains("saved .md-lint.toml"), "{status}");
         assert!(!status.contains(','), "{status}");
-        let config = tmp.config("md-lint.toml");
+        let config = tmp.config(".md-lint.toml");
         assert!(!config.rules["acronym-definition"].enabled);
         assert_eq!(config.terms, Config::parse(DICT_A).unwrap().terms);
         assert_eq!(tmp.read("md-lint.dict.toml"), None);
@@ -2030,11 +2033,11 @@ mod tests {
         assert!(hint_line(&app).contains(":w_"), "{}", hint_line(&app));
         press(&mut app, KeyCode::Enter);
         assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
+            tmp.read(".md-lint.toml").as_deref(),
             Some(config_text(ACRONYM_DISABLED).as_str())
         );
         assert!(
-            status(&app).contains("saved md-lint.toml"),
+            status(&app).contains("saved .md-lint.toml"),
             "{}",
             status(&app)
         );
@@ -2069,7 +2072,7 @@ mod tests {
         assert!(app.is_running());
         command(&mut app, "q!");
         assert!(!app.is_running());
-        assert!(!tmp.0.join("md-lint.toml").exists());
+        assert!(!tmp.0.join(".md-lint.toml").exists());
     }
 
     #[test]
@@ -2081,7 +2084,7 @@ mod tests {
         command(&mut app, "wq");
         assert!(!app.is_running());
         assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
+            tmp.read(".md-lint.toml").as_deref(),
             Some(config_text(ACRONYM_DISABLED).as_str())
         );
     }
@@ -2089,14 +2092,17 @@ mod tests {
     #[test]
     fn ac_27_fr_42_wq_stays_when_the_save_fails() {
         let tmp = Tmp::new("ac_27_fail");
-        std::fs::create_dir(tmp.0.join("md-lint.toml")).unwrap();
+        std::fs::create_dir(tmp.0.join(".md-lint.toml")).unwrap();
         let mut app = tmp.app(&[]);
         ch(&mut app, '3');
         press(&mut app, KeyCode::Char(' '));
         command(&mut app, "wq");
         assert!(app.is_running());
         let status = status(&app);
-        assert!(status.starts_with("cannot save md-lint.toml: "), "{status}");
+        assert!(
+            status.starts_with("cannot save .md-lint.toml: "),
+            "{status}"
+        );
     }
 
     #[test]
@@ -2108,7 +2114,7 @@ mod tests {
         command(&mut app, "x");
         assert!(!app.is_running());
         assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
+            tmp.read(".md-lint.toml").as_deref(),
             Some(config_text(ACRONYM_DISABLED).as_str())
         );
     }
@@ -2169,7 +2175,7 @@ mod tests {
     fn ac_30_fr_47_fr_9_colors_of_the_rule_list_and_tab_bar() {
         let tmp = Tmp::new("ac_30");
         tmp.write(
-            "md-lint.toml",
+            ".md-lint.toml",
             "[rules.code-table-integrity]\nenabled = false\nseverity = \"warning\"\n[rules.acronym-definition]\nseverity = \"error\"\n",
         );
         let mut app = tmp.app(&[]);
@@ -2309,7 +2315,7 @@ mod tests {
         assert!(status.contains(text), "status {status:?} lacks {text:?}");
     }
 
-    /// AC-34: from an empty `md-lint.toml`, opens the acronyms box, adds `RAG` and saves.
+    /// AC-34: from an empty `.md-lint.toml`, opens the acronyms box, adds `RAG` and saves.
     fn ac_34_steps(tmp: &Tmp) -> App {
         let mut app = tmp.empty_app(&[]);
         ch(&mut app, '2');
@@ -2331,7 +2337,7 @@ mod tests {
         let tmp = Tmp::new("ac_34");
         let app = ac_34_steps(&tmp);
         assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
+            tmp.read(".md-lint.toml").as_deref(),
             Some(
                 config_text(
                     "[[acronyms]]\nname = \"RAG\"\nexpansion = \"Retrieval-Augmented Generation\"\n"
@@ -2340,7 +2346,7 @@ mod tests {
             )
         );
         assert_eq!(tmp.read("md-lint.dict.toml"), None);
-        assert_status(&app, "saved md-lint.toml");
+        assert_status(&app, "saved .md-lint.toml");
         assert!(!status(&app).contains(','), "{}", status(&app));
         assert!(!unsaved(&app), "{}", tab_bar(&app));
     }
@@ -2374,7 +2380,7 @@ mod tests {
     #[test]
     fn ac_36_fr_55_fr_57_fr_58_edit_and_delete_an_acronym() {
         let tmp = Tmp::new("ac_36");
-        tmp.write("md-lint.toml", DICT_TERM_AND_RAG);
+        tmp.write(".md-lint.toml", DICT_TERM_AND_RAG);
         let mut app = tmp.app(&[]);
         ch(&mut app, '2');
         ch(&mut app, 'l');
@@ -2416,7 +2422,7 @@ mod tests {
     fn fr_55_fr_36_up_down_and_j_k_select_an_acronym() {
         let tmp = Tmp::new("fr_55_select");
         tmp.write(
-            "md-lint.toml",
+            ".md-lint.toml",
             "[[acronyms]]\nname = \"RAG\"\nexpansion = \"x\"\n\n[[acronyms]]\nname = \"AST\"\nexpansion = \"y\"\n",
         );
         let mut app = tmp.app(&[]);
@@ -2443,7 +2449,7 @@ mod tests {
         assert_shows(&app, "AST  abstract syntax tree");
         ctrl(&mut app, 's');
         assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
+            tmp.read(".md-lint.toml").as_deref(),
             Some(
                 config_text("[[acronyms]]\nname = \"AST\"\nexpansion = \"abstract syntax tree\"\n")
                     .as_str()
@@ -2454,7 +2460,7 @@ mod tests {
     #[test]
     fn fr_57_editing_an_acronym_may_keep_its_name() {
         let tmp = Tmp::new("fr_57");
-        tmp.write("md-lint.toml", DICT_TERM_AND_RAG);
+        tmp.write(".md-lint.toml", DICT_TERM_AND_RAG);
         let mut app = tmp.app(&[]);
         ch(&mut app, '2');
         ch(&mut app, 'l');
@@ -2471,7 +2477,7 @@ mod tests {
     #[test]
     fn fr_58_n_and_esc_keep_the_acronym() {
         let tmp = Tmp::new("fr_58");
-        tmp.write("md-lint.toml", DICT_TERM_AND_RAG);
+        tmp.write(".md-lint.toml", DICT_TERM_AND_RAG);
         let mut app = tmp.app(&[]);
         ch(&mut app, '2');
         ch(&mut app, 'l');
@@ -2488,7 +2494,7 @@ mod tests {
     #[test]
     fn fr_60_acronyms_are_saved_after_the_terms() {
         let tmp = Tmp::new("fr_60");
-        tmp.write("md-lint.toml", DICT_A);
+        tmp.write(".md-lint.toml", DICT_A);
         let mut app = tmp.app(&[]);
         ch(&mut app, '2');
         ch(&mut app, 'l');
@@ -2500,7 +2506,7 @@ mod tests {
         type_text(&mut app, "b");
         press(&mut app, KeyCode::Enter);
         ctrl(&mut app, 's');
-        let saved = tmp.read("md-lint.toml").unwrap();
+        let saved = tmp.read(".md-lint.toml").unwrap();
         let last_term = saved
             .rfind("[[terms]]")
             .unwrap_or_else(|| panic!("{saved}"));
@@ -2509,7 +2515,7 @@ mod tests {
             .unwrap_or_else(|| panic!("{saved}"));
         assert!(last_term < first_acronym, "{saved}");
         assert!(saved.starts_with(&config_text(DICT_A)), "{saved}");
-        let config = tmp.config("md-lint.toml");
+        let config = tmp.config(".md-lint.toml");
         assert_eq!(
             config
                 .terms
@@ -2531,13 +2537,13 @@ mod tests {
     fn fr_6_invalid_acronym_is_an_error() {
         let tmp = Tmp::new("fr_6_acronym");
         tmp.write(
-            "md-lint.toml",
+            ".md-lint.toml",
             "[[acronyms]]\nname = \"RAG\"\nexpansion = \"\"\n",
         );
         let error = App::new(None, &tmp.0, Vec::new()).err();
         assert_eq!(
             error.as_deref(),
-            Some("md-lint.toml: invalid config: empty expansion for 'RAG'")
+            Some(".md-lint.toml: invalid config: empty expansion for 'RAG'")
         );
     }
 
@@ -2724,14 +2730,14 @@ mod tests {
     fn ac_47_fr_71_fr_73_fr_34_severity_key_gets_a_comment_and_loses_it_on_reset() {
         let tmp = Tmp::new("ac_47");
         let config = "# mine\n[rules.section-size]\nmax_tokens = 5 # keep\n";
-        tmp.write("md-lint.toml", config);
+        tmp.write(".md-lint.toml", config);
         let mut app = tmp.app(&[]);
         ch(&mut app, '3');
         select_rule(&mut app, "section-size");
         ch(&mut app, 's');
         ctrl(&mut app, 's');
         assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
+            tmp.read(".md-lint.toml").as_deref(),
             Some(
                 config_text(&format!(
                     "{config}# Severity of every finding of this rule (\"error\" or \"warning\").\nseverity = \"error\"\n"
@@ -2743,7 +2749,7 @@ mod tests {
         ch(&mut app, 's');
         ctrl(&mut app, 's');
         assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
+            tmp.read(".md-lint.toml").as_deref(),
             Some(config_text(config).as_str())
         );
     }
@@ -2752,13 +2758,13 @@ mod tests {
     fn ac_48_fr_71_fr_72_new_table_after_an_existing_header() {
         let tmp = Tmp::new("ac_48");
         let config = config_text("[rules.markup-noise]\nmax_blank_lines = 1\n");
-        tmp.write("md-lint.toml", &config);
+        tmp.write(".md-lint.toml", &config);
         let mut app = tmp.app(&[]);
         ch(&mut app, '3');
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         assert_eq!(
-            tmp.read("md-lint.toml"),
+            tmp.read(".md-lint.toml"),
             Some(format!("{config}\n{ACRONYM_DISABLED}"))
         );
     }
@@ -2766,14 +2772,14 @@ mod tests {
     #[test]
     fn ac_49_fr_73_key_added_to_an_inline_table_gets_no_comment() {
         let tmp = Tmp::new("ac_49");
-        tmp.write("md-lint.toml", "rules.word-lint = { enabled = false }\n");
+        tmp.write(".md-lint.toml", "rules.word-lint = { enabled = false }\n");
         let mut app = tmp.app(&[]);
         ch(&mut app, '3');
         select_rule(&mut app, "word-lint");
         ch(&mut app, 's');
         ctrl(&mut app, 's');
         assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
+            tmp.read(".md-lint.toml").as_deref(),
             Some(
                 config_text("rules.word-lint = { enabled = false, severity = \"error\" }\n")
                     .as_str()
@@ -2798,10 +2804,10 @@ mod tests {
         ch(&mut app, '3');
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
-        let config = tmp.config("md-lint.toml");
+        let config = tmp.config(".md-lint.toml");
         assert_eq!(config.terms, crate::config::preset_terms());
         assert!(!config.rules["acronym-definition"].enabled);
-        let saved = tmp.read("md-lint.toml").unwrap();
+        let saved = tmp.read(".md-lint.toml").unwrap();
         assert!(saved.starts_with(CONFIG_HEADER), "{saved}");
         let line = |text: &str| saved.lines().position(|line| line == text);
         let rule = line("[rules.acronym-definition]");
@@ -2816,14 +2822,14 @@ mod tests {
         ch(&mut app, 'q');
         assert!(!app.is_running());
         assert!(!shows(&app, QUIT_PROMPT));
-        assert!(!tmp.0.join("md-lint.toml").exists());
+        assert!(!tmp.0.join(".md-lint.toml").exists());
     }
 
     #[test]
     fn ac_44_fr_67_fr_68_fr_69_p_adds_the_missing_preset_terms() {
         let tmp = Tmp::new("ac_44");
         tmp.write(
-            "md-lint.toml",
+            ".md-lint.toml",
             "[[terms]]\npreferred = \"サーバ\"\nvariants = [\"server\"]\n",
         );
         let mut app = tmp.app(&[]);
@@ -2843,7 +2849,7 @@ mod tests {
         assert!(!shows(&app, "サーバー <- サーバ"));
         assert!(unsaved(&app), "{}", tab_bar(&app));
         ctrl(&mut app, 's');
-        let config = tmp.config("md-lint.toml");
+        let config = tmp.config(".md-lint.toml");
         assert_eq!(config.terms[0].preferred, "サーバ");
         assert_eq!(config.terms.len(), 1 + added);
     }
@@ -2885,11 +2891,11 @@ mod tests {
     const EXCLUDE_COMMENT: &str =
         "# Files that md-lint does not lint (paths as shown in the TUI).\n";
 
-    /// The TUI started on an empty `md-lint.toml` with `a.md` and `b.md` (`A_BAD`) and no
+    /// The TUI started on an empty `.md-lint.toml` with `a.md` and `b.md` (`A_BAD`) and no
     /// PATH, then `1`, `f` (AC-50, AC-53, AC-54).
     fn files_popup(tmp: &Tmp, config: &str) -> App {
         tmp.write("a.md", A_BAD).write("b.md", A_BAD);
-        tmp.write("md-lint.toml", config);
+        tmp.write(".md-lint.toml", config);
         let mut app = tmp.app(&[]);
         ch(&mut app, '1');
         ch(&mut app, 'f');
@@ -2950,7 +2956,7 @@ mod tests {
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
+            tmp.read(".md-lint.toml").as_deref(),
             Some(config_text(&format!("{EXCLUDE_COMMENT}exclude = [\"a.md\"]\n")).as_str())
         );
         assert!(!unsaved(&app), "{}", tab_bar(&app));
@@ -2966,13 +2972,13 @@ mod tests {
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
+            tmp.read(".md-lint.toml").as_deref(),
             Some(config_text("exclude = [\"gone.md\"]\n").as_str())
         );
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
+            tmp.read(".md-lint.toml").as_deref(),
             Some(config_text("exclude = [\"gone.md\", \"a.md\"]\n").as_str())
         );
     }
@@ -2986,7 +2992,7 @@ mod tests {
         assert_shows(&app, "[x] ./a.md");
         assert!(unsaved(&app), "{}", tab_bar(&app));
         ctrl(&mut app, 's');
-        assert_eq!(tmp.read("md-lint.toml").as_deref(), Some(CONFIG_HEADER));
+        assert_eq!(tmp.read(".md-lint.toml").as_deref(), Some(CONFIG_HEADER));
     }
 
     #[test]
@@ -2996,7 +3002,7 @@ mod tests {
         let mut app = files_popup(&tmp, rules);
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
-        let text = tmp.read("md-lint.toml").unwrap();
+        let text = tmp.read(".md-lint.toml").unwrap();
         let key = format!("{EXCLUDE_COMMENT}exclude = [\"a.md\"]\n");
         let at = text
             .find(&key)
@@ -3006,7 +3012,7 @@ mod tests {
             .unwrap_or_else(|| panic!("no table:\n{text}"));
         assert!(text.starts_with(CONFIG_HEADER), "{text}");
         assert!(at < table, "{text}");
-        assert_eq!(tmp.config("md-lint.toml").exclude, ["a.md"]);
+        assert_eq!(tmp.config(".md-lint.toml").exclude, ["a.md"]);
     }
 
     #[test]
@@ -3018,14 +3024,14 @@ mod tests {
         ctrl(&mut app, 's');
         let expected = format!("{EXCLUDE_COMMENT}exclude = [\"a.md\"]\n\n{rules}");
         assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
+            tmp.read(".md-lint.toml").as_deref(),
             Some(config_text(&expected).as_str())
         );
         // Checking the file again removes the key and gives the header back to the table.
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
+            tmp.read(".md-lint.toml").as_deref(),
             Some(config_text(rules).as_str())
         );
     }
@@ -3036,7 +3042,7 @@ mod tests {
     fn exclude_round_trip(name: &str, before: &str, after: &str) {
         let tmp = Tmp::new(name);
         let mut app = files_popup(&tmp, before);
-        let saved = |tmp: &Tmp| tmp.read("md-lint.toml").unwrap_or_default();
+        let saved = |tmp: &Tmp| tmp.read(".md-lint.toml").unwrap_or_default();
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         assert_eq!(saved(&tmp), config_text(after));
@@ -3077,14 +3083,14 @@ mod tests {
         let expected = config_text(&format!(
             "{EXCLUDE_COMMENT}exclude = [\"a.md\"]\n\n[[terms]]\n"
         ));
-        let text = tmp.read("md-lint.toml").unwrap();
+        let text = tmp.read(".md-lint.toml").unwrap();
         assert!(
             text.starts_with(&expected),
             "{}",
             &text[..expected.len().min(text.len())]
         );
         ctrl(&mut app, 's');
-        assert!(tmp.read("md-lint.toml").unwrap().starts_with(&expected));
+        assert!(tmp.read(".md-lint.toml").unwrap().starts_with(&expected));
     }
 
     #[test]
@@ -3095,7 +3101,7 @@ mod tests {
         ctrl(&mut app, 's');
         let expected = format!("# mine\n{EXCLUDE_COMMENT}exclude = [\"a.md\"]\n");
         assert_eq!(
-            tmp.read("md-lint.toml").as_deref(),
+            tmp.read(".md-lint.toml").as_deref(),
             Some(config_text(&expected).as_str())
         );
     }
@@ -3115,7 +3121,7 @@ mod tests {
         assert_shows(&app, "[x] ./b.md");
         ctrl(&mut app, 's');
         // Everything checked again: `exclude` is empty, so the key is gone (FR-82).
-        assert_eq!(tmp.read("md-lint.toml").as_deref(), Some(CONFIG_HEADER));
+        assert_eq!(tmp.read(".md-lint.toml").as_deref(), Some(CONFIG_HEADER));
     }
 
     #[test]
@@ -3124,7 +3130,7 @@ mod tests {
         let mut app = files_popup(&tmp, "");
         ch(&mut app, 'a');
         ctrl(&mut app, 's');
-        assert_eq!(tmp.config("md-lint.toml").exclude, ["a.md", "b.md"]);
+        assert_eq!(tmp.config(".md-lint.toml").exclude, ["a.md", "b.md"]);
     }
 
     #[test]
@@ -3191,7 +3197,7 @@ mod tests {
         assert_shows(&app, QUIT_PROMPT);
         ch(&mut app, 'n');
         assert!(!app.is_running());
-        assert_eq!(tmp.read("md-lint.toml").as_deref(), Some(""));
+        assert_eq!(tmp.read(".md-lint.toml").as_deref(), Some(""));
     }
 
     #[test]
@@ -3211,7 +3217,7 @@ mod tests {
     fn fr_74_files_excluded_by_the_loaded_config_are_unchecked() {
         let tmp = Tmp::new("fr_74_loaded");
         tmp.write("a.md", A_BAD);
-        tmp.write("md-lint.toml", "exclude = [\"a.md\"]\n");
+        tmp.write(".md-lint.toml", "exclude = [\"a.md\"]\n");
         let mut app = tmp.app(&["./a.md", "a.md"]);
         ch(&mut app, '1');
         ch(&mut app, 'f');
@@ -3225,7 +3231,7 @@ mod tests {
         for i in 0..30 {
             tmp.write(&format!("f{i:02}.md"), "# A\n");
         }
-        tmp.write("md-lint.toml", "");
+        tmp.write(".md-lint.toml", "");
         let mut app = tmp.app(&[]);
         ch(&mut app, '1');
         ch(&mut app, 'f');
@@ -3260,7 +3266,7 @@ mod tests {
     }
 
     /// `a.md`, `.docs/b.md`, `.git/c.md` and `.hidden.md` (`A_BAD`) on an empty
-    /// `md-lint.toml`, then `1`, `f` (AC-59).
+    /// `.md-lint.toml`, then `1`, `f` (AC-59).
     fn dot_dir_files_popup(tmp: &Tmp) -> App {
         std::fs::create_dir_all(tmp.0.join(".docs")).unwrap();
         std::fs::create_dir_all(tmp.0.join(".git")).unwrap();

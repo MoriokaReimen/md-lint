@@ -47,9 +47,9 @@ Every finding has severity `warning` and is placed at the later heading's line, 
 
   When `md-lint --rule duplicate-section a.md`, then stdout is empty and exit code is 0.
 - AC-4 (FR-6): Given `a.md` = `"# A\n\nshort text\n\n# B\n\nshort text\n"`, when `md-lint --rule duplicate-section a.md`, then stdout is empty and exit code is 0.
-- AC-5 (FR-4, FR-8): Given `md-lint.toml` = `"[rules.duplicate-section]\nmin_chars = 5\n"` and `a.md` = `"# A\n\nShort  text\n\n# B\n\nshort text\n"`, when `md-lint --rule duplicate-section a.md`, then stdout is `a.md:5:1: warning: section is 100% similar to a.md:1 [duplicate-section]` and exit code is 0.
-- AC-6 (FR-5, FR-9): Given `md-lint.toml` = `"[rules.duplicate-section]\nmin_chars = 5\nsimilarity = 0.5\n"` and `a.md` = `"# A\nabcdef\n# B\nabcdeg\n"`, when `md-lint --rule duplicate-section a.md`, then stdout is `a.md:3:1: warning: section is 60% similar to a.md:1 [duplicate-section]` and exit code is 0.
-- AC-7 (FR-7): Given `md-lint.toml` = `"[rules.duplicate-section]\nmin_chars = 5\n"` and the `a.md` of AC-6, when `md-lint --rule duplicate-section a.md`, then stdout is empty and exit code is 0.
+- AC-5 (FR-4, FR-8): Given `.md-lint.toml` = `"[rules.duplicate-section]\nmin_chars = 5\n"` and `a.md` = `"# A\n\nShort  text\n\n# B\n\nshort text\n"`, when `md-lint --rule duplicate-section a.md`, then stdout is `a.md:5:1: warning: section is 100% similar to a.md:1 [duplicate-section]` and exit code is 0.
+- AC-6 (FR-5, FR-9): Given `.md-lint.toml` = `"[rules.duplicate-section]\nmin_chars = 5\nsimilarity = 0.5\n"` and `a.md` = `"# A\nabcdef\n# B\nabcdeg\n"`, when `md-lint --rule duplicate-section a.md`, then stdout is `a.md:3:1: warning: section is 60% similar to a.md:1 [duplicate-section]` and exit code is 0.
+- AC-7 (FR-7): Given `.md-lint.toml` = `"[rules.duplicate-section]\nmin_chars = 5\n"` and the `a.md` of AC-6, when `md-lint --rule duplicate-section a.md`, then stdout is empty and exit code is 0.
 - AC-8 (FR-1, FR-2, FR-3): Given `a.md` = `"# Doc\n## Setup\nx\n## setup\ny\n"`.
   When `md-lint --rule duplicate-section a.md`, then stdout is `a.md:4:1: warning: duplicate heading 'setup' (first at line 2) [duplicate-section]` and exit code is 0.
 - AC-9 (FR-1): Given `a.md` = `"# A\n## Example\nx\n# B\n## Example\ny\n"`, when `md-lint --rule duplicate-section a.md`, then stdout is empty and exit code is 0.

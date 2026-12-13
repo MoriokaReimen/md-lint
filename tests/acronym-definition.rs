@@ -62,7 +62,7 @@ fn ac_5_skips_acronyms_of_the_config_file() {
     let sandbox = Sandbox::new("acronym_ac_5");
     sandbox
         .write(
-            "md-lint.toml",
+            ".md-lint.toml",
             "[[acronyms]]\nname = \"RAG\"\nexpansion = \"Retrieval-Augmented Generation\"\n",
         )
         .write("a.md", AC_1_FILE);
@@ -111,12 +111,12 @@ fn ac_9_option_known_is_an_unknown_key() {
     let sandbox = Sandbox::new("acronym_ac_9");
     sandbox
         .write(
-            "md-lint.toml",
+            ".md-lint.toml",
             "[rules.acronym-definition]\nknown = [\"RAG\"]\n",
         )
         .write("a.md", AC_1_FILE);
     assert_eq!(
         sandbox.run(&["--rule", "acronym-definition", "a.md"]),
-        err("md-lint: md-lint.toml: invalid config: unknown key 'rules.acronym-definition.known'")
+        err("md-lint: .md-lint.toml: invalid config: unknown key 'rules.acronym-definition.known'")
     );
 }

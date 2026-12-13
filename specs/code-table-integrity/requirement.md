@@ -44,7 +44,7 @@ This rule reports the structural slips that make a model misread code and tables
 - AC-7 (FR-4): Given `a.md` = `"a | b\n--|--\n1 | c\\|d\n"` (the third line is `1 | c\|d`), when `md-lint --rule code-table-integrity a.md`, then stdout is empty and exit code is 0.
 - AC-8 (FR-3): Given `a.md` = ``"```text\n| a | b |\n|---|---|\n| 1 |\n```\n"``, when `md-lint --rule code-table-integrity a.md`, then stdout is empty and exit code is 0.
 - AC-9 (FR-7): Given `a.md` = `"| a | b | c |\n|---|---|---|\n| 1 |  |  |\n| 1 |  | 3 |\n"`, when `md-lint --rule code-table-integrity a.md`, then stdout is `a.md:3:1: warning: 2 consecutive empty table cells [code-table-integrity]` and exit code is 0.
-- AC-10 (FR-8): Given `md-lint.toml` = `"[rules.code-table-integrity]\nmax_empty_run = 2\n"` and the `a.md` of AC-9, when `md-lint --rule code-table-integrity a.md`, then stdout is empty and exit code is 0.
+- AC-10 (FR-8): Given `.md-lint.toml` = `"[rules.code-table-integrity]\nmax_empty_run = 2\n"` and the `a.md` of AC-9, when `md-lint --rule code-table-integrity a.md`, then stdout is empty and exit code is 0.
 
 ## Out of Scope
 - Checking that the language name is a known language.

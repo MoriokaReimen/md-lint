@@ -31,16 +31,16 @@ Every finding has severity `error` and is placed at line 1, column 1.
 - AC-4 (FR-3): Given `a.md` = `"---\ntitle: a\n# A\n"`, when `md-lint --rule frontmatter a.md`, then stdout is `a.md:1:1: error: unclosed frontmatter [frontmatter]` and exit code is 1.
 - AC-5 (FR-4): Given `a.md` = `"---\n- a\n- b\n---\n"`, when `md-lint --rule frontmatter a.md`, then stdout is `a.md:1:1: error: frontmatter is not a mapping [frontmatter]` and exit code is 1.
 - AC-6 (FR-1, FR-7): Given `a.md` = `"---\ntitle: a\n---\n# A\n"` and `b.md` = `"# B\n"`, when `md-lint --rule frontmatter a.md b.md`, then stdout is empty and exit code is 0.
-- AC-7 (FR-5, FR-6): Given `md-lint.toml` = `"[rules.frontmatter]\nrequired_keys = [\"title\", \"tags\", \"updated\"]\n"` and `a.md` = `"---\ntitle: a\n---\n"`, when `md-lint --rule frontmatter a.md`, then stdout is
+- AC-7 (FR-5, FR-6): Given `.md-lint.toml` = `"[rules.frontmatter]\nrequired_keys = [\"title\", \"tags\", \"updated\"]\n"` and `a.md` = `"---\ntitle: a\n---\n"`, when `md-lint --rule frontmatter a.md`, then stdout is
   ```text
   a.md:1:1: error: missing frontmatter key 'tags' [frontmatter]
   a.md:1:1: error: missing frontmatter key 'updated' [frontmatter]
   ```
   and exit code is 1.
-- AC-8 (FR-6): Given the `md-lint.toml` of AC-7 and `a.md` = `"+++\ntitle = \"a\"\ntags = []\nupdated = 2026-01-01\n+++\n"`, when `md-lint --rule frontmatter a.md`, then stdout is empty and exit code is 0.
-- AC-9 (FR-4, FR-6): Given `md-lint.toml` = `"[rules.frontmatter]\nrequired_keys = [\"title\"]\n"` and `a.md` = `"---\n---\n# A\n"`, when `md-lint --rule frontmatter a.md`, then stdout is `a.md:1:1: error: missing frontmatter key 'title' [frontmatter]` and exit code is 1.
-- AC-10 (FR-7): Given the `md-lint.toml` of AC-9 and `a.md` = `"# A\n"`, when `md-lint --rule frontmatter a.md`, then stdout is `a.md:1:1: error: missing frontmatter [frontmatter]` and exit code is 1.
-- AC-11 (FR-8): Given the `md-lint.toml` of AC-9 and `a.md` = `"---\ntitle: [a\n---\n"`, when `md-lint --rule frontmatter a.md`, then stdout is `a.md:1:1: error: invalid YAML frontmatter [frontmatter]` and exit code is 1.
+- AC-8 (FR-6): Given the `.md-lint.toml` of AC-7 and `a.md` = `"+++\ntitle = \"a\"\ntags = []\nupdated = 2026-01-01\n+++\n"`, when `md-lint --rule frontmatter a.md`, then stdout is empty and exit code is 0.
+- AC-9 (FR-4, FR-6): Given `.md-lint.toml` = `"[rules.frontmatter]\nrequired_keys = [\"title\"]\n"` and `a.md` = `"---\n---\n# A\n"`, when `md-lint --rule frontmatter a.md`, then stdout is `a.md:1:1: error: missing frontmatter key 'title' [frontmatter]` and exit code is 1.
+- AC-10 (FR-7): Given the `.md-lint.toml` of AC-9 and `a.md` = `"# A\n"`, when `md-lint --rule frontmatter a.md`, then stdout is `a.md:1:1: error: missing frontmatter [frontmatter]` and exit code is 1.
+- AC-11 (FR-8): Given the `.md-lint.toml` of AC-9 and `a.md` = `"---\ntitle: [a\n---\n"`, when `md-lint --rule frontmatter a.md`, then stdout is `a.md:1:1: error: invalid YAML frontmatter [frontmatter]` and exit code is 1.
 
 ## Out of Scope
 - Checking value types or formats of keys (dates are checked by rule `freshness`).

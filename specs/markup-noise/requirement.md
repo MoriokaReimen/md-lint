@@ -30,10 +30,10 @@ Every finding has severity `warning`.
 - AC-1 (FR-1): Given `a.md` = `"a\n\n\n\nb\n"`, when `md-lint --rule markup-noise a.md`, then stdout is `a.md:2:1: warning: too many consecutive blank lines (3) [markup-noise]` and exit code is 0.
 - AC-2 (FR-1): Given `a.md` = `"a\n\n\nb\n"`, when `md-lint --rule markup-noise a.md`, then stdout is empty and exit code is 0.
 - AC-3 (FR-1): Given `a.md` = ``"```\n\n\n\n\n```\n"``, when `md-lint --rule markup-noise a.md`, then stdout is empty and exit code is 0.
-- AC-4 (FR-2): Given `md-lint.toml` = `"[rules.markup-noise]\nmax_blank_lines = 0\n"` and `a.md` = `"a\n\nb\n"`, when `md-lint --rule markup-noise a.md`, then stdout is `a.md:2:1: warning: too many consecutive blank lines (1) [markup-noise]` and exit code is 0.
+- AC-4 (FR-2): Given `.md-lint.toml` = `"[rules.markup-noise]\nmax_blank_lines = 0\n"` and `a.md` = `"a\n\nb\n"`, when `md-lint --rule markup-noise a.md`, then stdout is `a.md:2:1: warning: too many consecutive blank lines (1) [markup-noise]` and exit code is 0.
 - AC-5 (FR-3): Given `a.md` = `"Great★★★★★\n"`, when `md-lint --rule markup-noise a.md`, then stdout is `a.md:1:6: warning: repeated symbol '★' (5 times) [markup-noise]` and exit code is 0.
 - AC-6 (FR-3): Given `a.md` = `"Wow!!!\n\n----\n"`, when `md-lint --rule markup-noise a.md`, then stdout is empty and exit code is 0.
-- AC-7 (FR-4): Given `md-lint.toml` = `"[rules.markup-noise]\nmin_symbol_run = 3\n"` and `a.md` = `"Wow!!!\n"`, when `md-lint --rule markup-noise a.md`, then stdout is `a.md:1:4: warning: repeated symbol '!' (3 times) [markup-noise]` and exit code is 0.
+- AC-7 (FR-4): Given `.md-lint.toml` = `"[rules.markup-noise]\nmin_symbol_run = 3\n"` and `a.md` = `"Wow!!!\n"`, when `md-lint --rule markup-noise a.md`, then stdout is `a.md:1:4: warning: repeated symbol '!' (3 times) [markup-noise]` and exit code is 0.
 - AC-8 (FR-5): Given `a.md` = `"a <BR> b\n\n<div>\nx\n</div>\n"`, when `md-lint --rule markup-noise a.md`, then stdout is
   ```text
   a.md:1:3: warning: HTML tag '<br>' [markup-noise]
@@ -49,7 +49,7 @@ Every finding has severity `warning`.
   and exit code is 0.
 - AC-10 (FR-7): Given `a.md` = `"[![logo](logo.png)](https://example.com)\n"`, when `md-lint --rule markup-noise a.md`, then stdout is empty and exit code is 0.
 - AC-11 (FR-9, FR-5): Given `a.md` = `"<!--\na\nb\n-->\n\n<!--\nc\n-->\n"`, when `md-lint --rule markup-noise a.md`, then stdout is `a.md:1:1: warning: large HTML comment (4 lines) [markup-noise]` and exit code is 0.
-- AC-12 (FR-10): Given `md-lint.toml` = `"[rules.markup-noise]\nmax_comment_lines = 4\n"` and `a.md` = `"<!--\na\nb\n-->\n"`, when `md-lint --rule markup-noise a.md`, then stdout is empty and exit code is 0.
+- AC-12 (FR-10): Given `.md-lint.toml` = `"[rules.markup-noise]\nmax_comment_lines = 4\n"` and `a.md` = `"<!--\na\nb\n-->\n"`, when `md-lint --rule markup-noise a.md`, then stdout is empty and exit code is 0.
 
 ## Out of Scope
 - Removing the noise automatically.

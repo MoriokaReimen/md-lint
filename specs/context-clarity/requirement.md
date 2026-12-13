@@ -63,13 +63,13 @@ Every finding has severity `warning` and is placed at the phrase's first charact
 - AC-3 (FR-1): Given `a.md` = ``"# 上記の補足\n\n`上記`\n"``, when `md-lint --rule context-clarity a.md`, then stdout is `a.md:1:3: warning: context-dependent reference '上記' [context-clarity]` and exit code is 0.
 - AC-4 (FR-2): Given `a.md` = `"必要に応じて再起動する。\n"`, when `md-lint --rule context-clarity a.md`, then stdout is `a.md:1:1: warning: ambiguous instruction '必要に応じて' [context-clarity]` and exit code is 0.
 - AC-5 (FR-2): Given `a.md` = `"Restart as needed.\n"`, when `md-lint --rule context-clarity a.md`, then stdout is `a.md:1:9: warning: ambiguous instruction 'as needed' [context-clarity]` and exit code is 0.
-- AC-6 (FR-3, FR-4): Given `md-lint.toml` = `"[rules.context-clarity]\nextra_references = [\"上記の\"]\n"` and `a.md` = `"上記の値。As mentioned earlier, it works.\n"`, when `md-lint --rule context-clarity a.md`, then stdout is
+- AC-6 (FR-3, FR-4): Given `.md-lint.toml` = `"[rules.context-clarity]\nextra_references = [\"上記の\"]\n"` and `a.md` = `"上記の値。As mentioned earlier, it works.\n"`, when `md-lint --rule context-clarity a.md`, then stdout is
   ```text
   a.md:1:1: warning: context-dependent reference '上記の' [context-clarity]
   a.md:1:6: warning: context-dependent reference 'As mentioned earlier' [context-clarity]
   ```
   and exit code is 0.
-- AC-7 (FR-4, FR-5): Given `md-lint.toml` = `"[rules.context-clarity]\nextra_references = [\"前出\"]\nextra_instructions = [\"状況次第で\"]\n"` and `a.md` = `"前出の値を状況次第で変える。\n"`, when `md-lint --rule context-clarity a.md`, then stdout is
+- AC-7 (FR-4, FR-5): Given `.md-lint.toml` = `"[rules.context-clarity]\nextra_references = [\"前出\"]\nextra_instructions = [\"状況次第で\"]\n"` and `a.md` = `"前出の値を状況次第で変える。\n"`, when `md-lint --rule context-clarity a.md`, then stdout is
   ```text
   a.md:1:1: warning: context-dependent reference '前出' [context-clarity]
   a.md:1:6: warning: ambiguous instruction '状況次第で' [context-clarity]
