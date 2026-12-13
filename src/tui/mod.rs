@@ -3192,12 +3192,14 @@ mod tests {
         assert_shows(&app, "[ ] ./f29.md");
     }
 
-    /// `a.md`, `.docs/b.md` and `.hidden.md` (`A_BAD`) on an empty `md-lint.toml`, then
-    /// `3`, `f` (AC-59).
+    /// `a.md`, `.docs/b.md`, `.git/c.md` and `.hidden.md` (`A_BAD`) on an empty
+    /// `md-lint.toml`, then `3`, `f` (AC-59).
     fn dot_dir_files_popup(tmp: &Tmp) -> App {
         std::fs::create_dir_all(tmp.0.join(".docs")).unwrap();
+        std::fs::create_dir_all(tmp.0.join(".git")).unwrap();
         tmp.write("a.md", A_BAD)
             .write(".docs/b.md", A_BAD)
+            .write(".git/c.md", A_BAD)
             .write(".hidden.md", A_BAD);
         let mut app = tmp.empty_app(&[]);
         ch(&mut app, '3');
@@ -3212,6 +3214,7 @@ mod tests {
         assert_shows(&app, "[x] ./.docs/b.md");
         assert_shows(&app, "[x] ./a.md");
         assert!(!shows(&app, ".hidden.md"), "{}", screen(&app).join("\n"));
+        assert!(!shows(&app, ".git/c.md"), "{}", screen(&app).join("\n"));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -3227,5 +3230,6 @@ mod tests {
             "./.docs/b.md:2:1: error: heading level skipped (1 -> 3)",
         );
         assert!(!shows(&app, ".hidden.md"), "{}", screen(&app).join("\n"));
+        assert!(!shows(&app, ".git/c.md"), "{}", screen(&app).join("\n"));
     }
 }
