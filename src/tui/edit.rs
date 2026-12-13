@@ -3,7 +3,13 @@
 
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, TableLike, Value};
 
+use super::help;
 use crate::rules::word_lint::{Acronym, Term};
+
+/// The header of a saved configuration file (FR-66), ending with its empty line.
+pub(super) const CONFIG_HEADER: &str = "# md-lint configuration file, written by md-lint --tui.\n# Each [rules.<rule-id>] table configures one rule. A key that is not set uses its default.\n\n";
+/// The header of a saved dictionary file (FR-67), ending with its empty line.
+pub(super) const DICT_HEADER: &str = "# md-lint dictionary file, written by md-lint --tui.\n# [[terms]]: word-lint reports each variant and suggests the preferred term.\n# [[acronyms]]: acronym-definition treats each name as defined, with its expansion.\n\n";
 
 /// Whether `rules.<id>.<key>` is set in the configuration (FR-18).
 pub(super) fn is_set(doc: &DocumentMut, id: &str, key: &str) -> bool {
@@ -27,9 +33,19 @@ pub(super) fn set_key(doc: &mut DocumentMut, id: &str, key: &str, value: Option<
     else {
         return;
     };
-    let rule = rules.entry(id).or_insert(Item::Table(Table::new()));
+    let rule = rules.entry(id).or_insert_with(|| {
+        // FR-69: an empty line and the rule's description above a new table.
+        let mut table = Table::new();
+        let description = help::rule_description(id);
+        table.decor_mut().set_prefix(format!("\n# {description}\n"));
+        Item::Table(table)
+    });
+    let added = value.is_some() && rule.get(key).is_none();
     if let Some(table) = rule.as_table_like_mut() {
         put(table, key, value);
+    }
+    if added {
+        decorate_added(rule, id, key);
     }
     if rule.as_table_like().is_some_and(TableLike::is_empty) {
         rules.remove(id);
@@ -45,11 +61,43 @@ fn put(table: &mut dyn TableLike, key: &str, value: Option<Value>) {
         table.remove(key);
         return;
     };
-    match table.get(key).and_then(Item::as_value) {
-        Some(old) => *value.decor_mut() = old.decor().clone(),
-        None => value.decor_mut().clear(),
+    // Replace the item in place: `insert` would also replace the key and its comments.
+    match table.get_mut(key) {
+        Some(item) => {
+            let old = item.as_value().map(|old| old.decor().clone());
+            *value.decor_mut() = old.unwrap_or_default();
+            *item = Item::Value(value);
+        }
+        None => {
+            value.decor_mut().clear();
+            table.insert(key, Item::Value(value));
+        }
     }
-    table.insert(key, Item::Value(value));
+}
+
+/// Formats key `key` just added to `rule`: a comment line above it in a `[rules.<id>]`
+/// table (FR-70); in an inline table, the space before `}` moves after the new value.
+fn decorate_added(rule: &mut Item, id: &str, key: &str) {
+    match rule {
+        Item::Table(table) if !table.is_dotted() => {
+            if let Some(mut key_mut) = table.key_mut(key) {
+                let description = key_description(id, key);
+                key_mut
+                    .leaf_decor_mut()
+                    .set_prefix(format!("# {description}\n"));
+            }
+        }
+        Item::Value(Value::InlineTable(table)) => {
+            let mut values: Vec<&mut Value> = table.iter_mut().map(|(_, value)| value).collect();
+            if let [.., previous, added] = values.as_mut_slice()
+                && let Some(suffix) = previous.decor().suffix().cloned()
+            {
+                added.decor_mut().set_suffix(suffix);
+                previous.decor_mut().set_suffix("");
+            }
+        }
+        _ => {}
+    }
 }
 
 /// A dictionary entry kind stored as an array of tables `[[<KEY>]]` (FR-23, FR-56, FR-60).
@@ -126,6 +174,26 @@ pub(super) fn remove_entry<T: Entry>(doc: &mut DocumentMut, entries: &[T], index
     if let Some(tables) = tables(doc, entries).filter(|tables| index < tables.len()) {
         tables.remove(index);
     }
+}
+
+/// The comment text of key `key` of rule `id` (FR-70): the fixed texts for `enabled` and
+/// `severity`, otherwise the option's description from FR-64 (empty for an unknown key).
+pub(super) fn key_description(id: &str, key: &str) -> &'static str {
+    match key {
+        "enabled" => "Whether the rule runs (true or false).",
+        "severity" => "Severity of every finding of this rule (\"error\" or \"warning\").",
+        _ => help::option_help(id, key).0,
+    }
+}
+
+/// `text` starting with `header` (FR-66 to FR-68): unchanged when it already starts with
+/// the first line of `header`, otherwise `header` followed by `text` without its leading
+/// empty lines. `header` ends with its empty line.
+pub(super) fn with_header(text: &str, header: &str) -> String {
+    if text.lines().next() == header.lines().next() {
+        return text.to_owned();
+    }
+    format!("{header}{}", text.trim_start_matches(['\r', '\n']))
 }
 
 #[cfg(test)]
@@ -210,5 +278,159 @@ mod tests {
         assert!(saved.contains("name = \"RAG\" # r"), "{saved}");
         assert_eq!(parse_dictionary(&saved).unwrap(), [term("A", &[])]);
         assert_eq!(parse_acronyms(&saved).unwrap().len(), 1);
+    }
+    const CONFIG_HEADER: &str = "# md-lint configuration file, written by md-lint --tui.\n# Each [rules.<rule-id>] table configures one rule. A key that is not set uses its default.\n\n";
+    const DICT_HEADER: &str = "# md-lint dictionary file, written by md-lint --tui.\n# [[terms]]: word-lint reports each variant and suggests the preferred term.\n# [[acronyms]]: acronym-definition treats each name as defined, with its expansion.\n\n";
+    const ACRONYM_DESCRIPTION: &str = "# Acronyms such as RAG must be spelled out at first use. Known acronyms come from a built-in list and the dictionary.\n";
+    const ENABLED_COMMENT: &str = "# Whether the rule runs (true or false).\n";
+    const SEVERITY_COMMENT: &str =
+        "# Severity of every finding of this rule (\"error\" or \"warning\").\n";
+
+    #[test]
+    fn fr_66_fr_67_fr_68_with_header_adds_the_header() {
+        assert_eq!(with_header("", CONFIG_HEADER), CONFIG_HEADER);
+        assert_eq!(
+            with_header("# mine\n[rules.a]\n", CONFIG_HEADER),
+            format!("{CONFIG_HEADER}# mine\n[rules.a]\n")
+        );
+        assert_eq!(
+            with_header("[[terms]]\npreferred = \"A\"", DICT_HEADER),
+            format!("{DICT_HEADER}[[terms]]\npreferred = \"A\"")
+        );
+    }
+
+    #[test]
+    fn fr_68_with_header_drops_leading_empty_lines() {
+        assert_eq!(
+            with_header("\n\n[rules.a]\n", CONFIG_HEADER),
+            format!("{CONFIG_HEADER}[rules.a]\n")
+        );
+        assert_eq!(
+            with_header("\r\n\r\n[rules.a]\r\n", CONFIG_HEADER),
+            format!("{CONFIG_HEADER}[rules.a]\r\n")
+        );
+        assert_eq!(with_header("\n\n", DICT_HEADER), DICT_HEADER);
+    }
+
+    #[test]
+    fn fr_68_with_header_keeps_text_that_starts_with_the_first_header_line() {
+        assert_eq!(with_header(DICT_HEADER, DICT_HEADER), DICT_HEADER);
+        let text = "# md-lint configuration file, written by md-lint --tui.\nx = 1\n";
+        assert_eq!(with_header(text, CONFIG_HEADER), text);
+        // The config header is not the dictionary header.
+        assert_eq!(
+            with_header(text, DICT_HEADER),
+            format!("{DICT_HEADER}{text}")
+        );
+    }
+
+    #[test]
+    fn fr_70_key_description() {
+        assert_eq!(
+            key_description("section-size", "enabled"),
+            "Whether the rule runs (true or false)."
+        );
+        assert_eq!(
+            key_description("word-lint", "severity"),
+            "Severity of every finding of this rule (\"error\" or \"warning\")."
+        );
+        assert_eq!(
+            key_description("section-size", "max_tokens"),
+            "Most estimated tokens allowed in a section body."
+        );
+    }
+
+    #[test]
+    fn fr_69_fr_70_first_rule_table_gets_comments() {
+        let mut doc = DocumentMut::new();
+        set_key(
+            &mut doc,
+            "acronym-definition",
+            "enabled",
+            Some(false.into()),
+        );
+        assert_eq!(
+            with_header(&doc.to_string(), CONFIG_HEADER),
+            format!(
+                "{CONFIG_HEADER}{ACRONYM_DESCRIPTION}[rules.acronym-definition]\n{ENABLED_COMMENT}enabled = false\n"
+            )
+        );
+    }
+
+    #[test]
+    fn fr_69_new_table_after_others_gets_an_empty_line_and_a_comment() {
+        let text = "[rules.markup-noise]\nmax_blank_lines = 1\n";
+        let mut doc: DocumentMut = text.parse().unwrap();
+        set_key(
+            &mut doc,
+            "acronym-definition",
+            "enabled",
+            Some(false.into()),
+        );
+        assert_eq!(
+            doc.to_string(),
+            format!(
+                "{text}\n{ACRONYM_DESCRIPTION}[rules.acronym-definition]\n{ENABLED_COMMENT}enabled = false\n"
+            )
+        );
+        // Removing the table again removes its comment too.
+        set_key(&mut doc, "acronym-definition", "enabled", None);
+        assert_eq!(doc.to_string(), text);
+    }
+
+    #[test]
+    fn fr_70_new_key_in_an_existing_table_gets_a_comment() {
+        let text = "# mine\n[rules.section-size]\nmax_tokens = 5 # keep\n";
+        let mut doc: DocumentMut = text.parse().unwrap();
+        set_key(&mut doc, "section-size", "severity", Some("error".into()));
+        assert_eq!(
+            doc.to_string(),
+            format!("{text}{SEVERITY_COMMENT}severity = \"error\"\n")
+        );
+        set_key(&mut doc, "section-size", "severity", None);
+        assert_eq!(doc.to_string(), text);
+    }
+
+    #[test]
+    fn fr_70_option_key_comment_is_the_option_description() {
+        let mut doc = DocumentMut::new();
+        set_key(&mut doc, "section-size", "max_tokens", Some(2000.into()));
+        assert_eq!(
+            with_header(&doc.to_string(), CONFIG_HEADER),
+            format!(
+                "{CONFIG_HEADER}# Sections that are too long or too short.\n[rules.section-size]\n# Most estimated tokens allowed in a section body.\nmax_tokens = 2000\n"
+            )
+        );
+    }
+
+    #[test]
+    fn fr_70_fr_34_replaced_key_keeps_its_own_comments() {
+        let text = "[rules.section-size]\n# mine\nmax_tokens = 5 # keep\n";
+        let mut doc: DocumentMut = text.parse().unwrap();
+        set_key(&mut doc, "section-size", "max_tokens", Some(7.into()));
+        assert_eq!(
+            doc.to_string(),
+            "[rules.section-size]\n# mine\nmax_tokens = 7 # keep\n"
+        );
+    }
+
+    #[test]
+    fn fr_70_key_added_to_an_inline_table_gets_no_comment() {
+        let mut doc: DocumentMut = "rules.word-lint = { enabled = false }\n".parse().unwrap();
+        set_key(&mut doc, "word-lint", "severity", Some("error".into()));
+        assert_eq!(
+            doc.to_string(),
+            "rules.word-lint = { enabled = false, severity = \"error\" }\n"
+        );
+    }
+
+    #[test]
+    fn fr_70_dotted_key_gets_no_comment() {
+        let mut doc: DocumentMut = "[rules]\nword-lint.enabled = false\n".parse().unwrap();
+        set_key(&mut doc, "word-lint", "severity", Some("error".into()));
+        let saved = doc.to_string();
+        assert!(!saved.contains('#'), "{saved}");
+        assert!(is_set(&doc, "word-lint", "severity"), "{saved}");
+        assert!(is_set(&doc, "word-lint", "enabled"), "{saved}");
     }
 }
