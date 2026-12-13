@@ -297,14 +297,16 @@ impl Config {
         self.exclude_globs.iter().any(|glob| glob.is_match(path))
     }
 
-    /// The first [`Config::exclude`] entry that contains a glob character (`*`, `?`, `[`,
-    /// `{` or `\`) and matches the file displayed as `path`, or `None` (spec tui FR-84).
+    /// The first [`Config::exclude`] entry that matches the file displayed as `path` and,
+    /// with every leading `./` removed, differs from the file's own entry
+    /// ([`exclude_entry`]), or `None` (spec tui FR-85).
     pub fn excluding_pattern(&self, path: &str) -> Option<&str> {
+        let own = exclude_entry(path);
         let path = trim_dot_slash(path);
         self.exclude
             .iter()
             .zip(&self.exclude_globs)
-            .find(|(entry, glob)| entry.contains(GLOB_CHARS) && glob.is_match(path))
+            .find(|(entry, glob)| trim_dot_slash(entry) != own && glob.is_match(path))
             .map(|(entry, _)| entry.as_str())
     }
 
@@ -366,9 +368,19 @@ pub fn trim_dot_slash(mut path: &str) -> &str {
     path
 }
 
-/// The characters that make an `exclude` entry a pattern rather than a plain path
-/// (contract C-39, spec tui FR-84).
-const GLOB_CHARS: [char; 5] = ['*', '?', '[', '{', '\\'];
+/// The `exclude` entry that matches only the file displayed as `path` (spec tui FR-77):
+/// `path` with every leading `./` removed and a `\` before each of `*`, `?`, `[`, `]`,
+/// `{`, `}` and `\`. `"./[x].md"` gives `"\[x\].md"`.
+pub fn exclude_entry(path: &str) -> String {
+    let mut entry = String::new();
+    for c in trim_dot_slash(path).chars() {
+        if matches!(c, '*' | '?' | '[' | ']' | '{' | '}' | '\\') {
+            entry.push('\\');
+        }
+        entry.push(c);
+    }
+    entry
+}
 
 /// Compiles one `exclude` entry, leading `./` removed, as a glob pattern (contract C-39):
 /// `*` and `?` stay within one path segment and `\` escapes on every platform.
