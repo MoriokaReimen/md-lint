@@ -5,17 +5,23 @@
 //! - Declare its options in [`Rule::options`]; the configuration loader validates them
 //!   (unknown key, wrong type) and fills in defaults, so a rule only reads them through
 //!   the [`RuleConfig`] accessors (`limit`, `integer`, `float`, `string`, `strings`, `string_table`).
-//! - Implement [`Rule::check`] for findings that need one file, [`Rule::check_all`] for
-//!   findings that need every file of the run (contract C-37).
-//! - Build findings with [`Document::finding`] / [`Document::finding_at`]. Leave the rule ID
-//!   alone: the runner sets it and applies a configured severity.
+//! - Implement [`Rule::check`] for findings that need one file. For findings that need every
+//!   file of the run (contract C-37), return true from [`Rule::uses_all`], store what is
+//!   needed of each file in its [`Summary`] with [`Rule::summarize`], and report from
+//!   [`Rule::check_all`]. A [`Document`] is dropped as soon as its file is linted; only
+//!   the summaries live until the end of the run.
+//! - Build findings with [`Document::finding`] / [`Document::finding_at`], or
+//!   [`Summary::finding`] in `check_all`. Leave the rule ID alone: the runner sets it and
+//!   applies a configured severity.
 //! - Use the document model instead of re-parsing: [`Document::events`] (CommonMark events with
 //!   file offsets), [`Document::prose`] (prose blocks and sentences, contract C-30 and C-31),
 //!   [`Document::headings`] and [`Document::section_body`] (contract C-32).
 
+use std::collections::HashSet;
+
 use crate::config::{Config, OptionSpec, RuleConfig};
 use crate::document::Document;
-use crate::finding::Finding;
+use crate::finding::{Finding, Severity};
 
 pub mod acronym_definition;
 pub mod code_table_integrity;
@@ -35,6 +41,58 @@ pub mod sentence_complexity;
 pub mod sentence_lint;
 pub mod syntax_lint;
 pub mod word_lint;
+
+/// What a multi-file rule keeps of one file after its [`Document`] is dropped
+/// (contract C-37). Each part is filled by [`Rule::summarize`] of the rule that reads it
+/// and stays empty when that rule is not active.
+pub struct Summary {
+    /// Place of the file among the readable files, in lint order (contract C-7).
+    pub index: usize,
+    /// Displayed path of the file (contract C-6).
+    pub path: String,
+    /// The heading slugs of the file; filled by `link-integrity`.
+    pub slugs: HashSet<String>,
+    /// The links of the file as 1-based line, 1-based column and destination as written;
+    /// filled by `link-integrity`.
+    pub links: Vec<(usize, usize, String)>,
+    /// The compared sections of the file as heading line and normalized body;
+    /// filled by `duplicate-section`.
+    pub sections: Vec<(usize, String)>,
+}
+
+impl Summary {
+    /// An empty summary of the file with place `index` and displayed path `path`.
+    pub fn new(index: usize, path: &str) -> Summary {
+        Summary {
+            index,
+            path: path.to_string(),
+            slugs: HashSet::new(),
+            links: Vec::new(),
+            sections: Vec::new(),
+        }
+    }
+
+    /// Builds a finding at a 1-based line and column of this file, exactly as
+    /// [`Document::finding`] does for a document with the same index and path. The rule
+    /// ID is left empty for the runner.
+    pub fn finding(
+        &self,
+        line: usize,
+        column: usize,
+        severity: Severity,
+        message: String,
+    ) -> Finding {
+        Finding {
+            file: self.index,
+            path: self.path.clone(),
+            line,
+            column,
+            severity,
+            rule: "",
+            message,
+        }
+    }
+}
 
 /// A lint rule. Its ID is its feature name (contract summary).
 pub trait Rule: Send + Sync {
@@ -64,9 +122,20 @@ pub trait Rule: Send + Sync {
         Vec::new()
     }
 
-    /// Returns the findings that need every file of the run. `docs` is in lint order
-    /// (contract C-7) and holds only the files that could be read. `docs[i].index == i`.
-    fn check_all(&self, _docs: &[Document], _config: &RuleConfig) -> Vec<Finding> {
+    /// Whether the rule implements [`Rule::summarize`] and [`Rule::check_all`]. When no
+    /// active rule does, the runner keeps nothing of a file after linting it.
+    fn uses_all(&self) -> bool {
+        false
+    }
+
+    /// Stores in `summary` what [`Rule::check_all`] needs of `doc`. Runs once per file
+    /// when the rule is active; the default stores nothing.
+    fn summarize(&self, _doc: &Document, _config: &RuleConfig, _summary: &mut Summary) {}
+
+    /// Returns the findings that need every file of the run. `summaries` is in lint order
+    /// (contract C-7) and holds only the files that could be read.
+    /// `summaries[i].index == i`.
+    fn check_all(&self, _summaries: &[Summary], _config: &RuleConfig) -> Vec<Finding> {
         Vec::new()
     }
 }
@@ -118,5 +187,24 @@ mod tests {
     fn find_known_and_unknown() {
         assert_eq!(find("word-lint").map(|rule| rule.id()), Some("word-lint"));
         assert!(find("nope").is_none());
+    }
+
+    #[test]
+    fn c_37_only_the_multi_file_rules_use_all() {
+        let ids: Vec<_> = all()
+            .iter()
+            .filter(|rule| rule.uses_all())
+            .map(|rule| rule.id())
+            .collect();
+        assert_eq!(ids, ["duplicate-section", "link-integrity"]);
+    }
+
+    #[test]
+    fn c_37_new_summary_is_empty() {
+        let summary = Summary::new(3, "docs/a.md");
+        assert_eq!((summary.index, summary.path.as_str()), (3, "docs/a.md"));
+        assert!(summary.slugs.is_empty());
+        assert!(summary.links.is_empty());
+        assert!(summary.sections.is_empty());
     }
 }

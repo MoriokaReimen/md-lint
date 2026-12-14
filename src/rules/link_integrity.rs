@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use pulldown_cmark::{Event, LinkType, Tag};
 
-use super::Rule;
+use super::{Rule, Summary};
 use crate::config::RuleConfig;
 use crate::document::Document;
 use crate::finding::{Finding, Severity};
@@ -22,15 +22,28 @@ impl Rule for LinkIntegrity {
         "link-integrity"
     }
 
-    fn check_all(&self, docs: &[Document], _config: &RuleConfig) -> Vec<Finding> {
+    fn uses_all(&self) -> bool {
+        true
+    }
+
+    /// Stores the heading slugs of `doc` and its links as line, column and destination.
+    fn summarize(&self, doc: &Document, _config: &RuleConfig, summary: &mut Summary) {
+        summary.slugs = slugs(doc);
+        let located = |(offset, destination)| {
+            let (line, column) = doc.position(offset);
+            (line, column, destination)
+        };
+        summary.links = links(doc).into_iter().map(located).collect();
+    }
+
+    fn check_all(&self, summaries: &[Summary], _config: &RuleConfig) -> Vec<Finding> {
         // Slugs of linked files, by resolved path, so each file is read and slugged once.
         let mut cache = HashMap::new();
         let mut findings = Vec::new();
-        for doc in docs {
-            let own = slugs(doc);
-            for (offset, destination) in links(doc) {
-                if let Some(message) = problem(docs, doc, &own, &destination, &mut cache) {
-                    findings.push(doc.finding_at(offset, Severity::Error, message));
+        for summary in summaries {
+            for (line, column, destination) in &summary.links {
+                if let Some(message) = problem(summaries, summary, destination, &mut cache) {
+                    findings.push(summary.finding(*line, *column, Severity::Error, message));
                 }
             }
         }
@@ -41,17 +54,17 @@ impl Rule for LinkIntegrity {
 /// The slugs of linked files by resolved path; `None` for a file that cannot be read.
 type Cache = HashMap<PathBuf, Option<HashSet<String>>>;
 
-/// The message for `destination` written in `doc` (whose slugs are `own`), or `None` when
-/// it is fine or not checked (FR-3).
+/// The message for `destination` written in the file of `doc`, or `None` when it is fine
+/// or not checked (FR-3).
 fn problem(
-    docs: &[Document],
-    doc: &Document,
-    own: &HashSet<String>,
+    summaries: &[Summary],
+    doc: &Summary,
     destination: &str,
     cache: &mut Cache,
 ) -> Option<String> {
     if let Some(fragment) = destination.strip_prefix('#') {
-        return (!has_anchor(own, fragment)).then(|| format!("anchor not found: {destination}"));
+        return (!has_anchor(&doc.slugs, fragment))
+            .then(|| format!("anchor not found: {destination}"));
     }
     if !is_relative(destination) {
         return None;
@@ -64,7 +77,7 @@ fn problem(
     let fragment = fragment.filter(|_| target.to_string_lossy().ends_with(".md"))?;
     let slugs = cache
         .entry(target)
-        .or_insert_with_key(|target| file_slugs(docs, target))
+        .or_insert_with_key(|target| file_slugs(summaries, target))
         .as_ref()?;
     (!has_anchor(slugs, fragment)).then(|| format!("anchor not found: {path}#{fragment}"))
 }
@@ -75,12 +88,12 @@ fn exists(target: &Path) -> bool {
     target.as_os_str().is_empty() || target.exists()
 }
 
-/// The slugs of the file at `target`: taken from the input document with that path, else
-/// read from disk. `None` when it is not a readable UTF-8 file; its anchors are then not
+/// The slugs of the file at `target`: taken from the summary of the input file with that
+/// path, else read from disk. `None` when it is not a readable UTF-8 file; its anchors are then not
 /// checked.
-fn file_slugs(docs: &[Document], target: &Path) -> Option<HashSet<String>> {
-    if let Some(doc) = docs.iter().find(|doc| Path::new(&doc.path) == target) {
-        return Some(slugs(doc));
+fn file_slugs(summaries: &[Summary], target: &Path) -> Option<HashSet<String>> {
+    if let Some(summary) = summaries.iter().find(|s| Path::new(&s.path) == target) {
+        return Some(summary.slugs.clone());
     }
     let text = std::fs::read_to_string(target).ok()?;
     Some(slugs(&Document::new(0, "", &text)))
@@ -188,6 +201,7 @@ fn links(doc: &Document) -> Vec<(usize, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::Summary;
 
     fn doc(text: &str) -> Document {
         Document::new(0, "a.md", text)
@@ -203,6 +217,80 @@ mod tests {
 
     fn set(items: &[&str]) -> HashSet<String> {
         items.iter().map(|item| item.to_string()).collect()
+    }
+
+    /// The summary `LinkIntegrity` makes of the file `a.md` with content `text`.
+    fn summary(text: &str) -> Summary {
+        let mut summary = Summary::new(0, "a.md");
+        let config = RuleConfig::defaults(&LinkIntegrity);
+        LinkIntegrity.summarize(&doc(text), &config, &mut summary);
+        summary
+    }
+
+    /// A summarized link: line, column and destination.
+    fn at(line: usize, column: usize, destination: &str) -> (usize, usize, String) {
+        (line, column, destination.to_string())
+    }
+
+    #[test]
+    fn c_15_c_16_summarize_stores_links_as_line_and_column() {
+        assert_eq!(
+            summary("[x](../b.md) ![i](img/p.png)\n\ntext [y](#a)\n").links,
+            [at(1, 1, "../b.md"), at(1, 14, "img/p.png"), at(3, 6, "#a")]
+        );
+        // No trailing newline.
+        assert_eq!(summary("a\n\n  [x](b.md)").links, [at(3, 3, "b.md")]);
+    }
+
+    #[test]
+    fn c_9_summarize_link_positions_with_crlf() {
+        assert_eq!(
+            summary("# A\r\n\r\nsee [x](b.md)\r\n").links,
+            [at(3, 5, "b.md")]
+        );
+    }
+
+    #[test]
+    fn c_15_summarize_link_lines_count_frontmatter() {
+        assert_eq!(
+            summary("---\nt: 1\n---\n[x](b.md)\n").links,
+            [at(4, 1, "b.md")]
+        );
+    }
+
+    #[test]
+    fn c_16_summarize_link_columns_count_characters() {
+        // Three characters (nine bytes) and a space before the link.
+        assert_eq!(summary("日本語 [x](b.md)\n").links, [at(1, 5, "b.md")]);
+        assert_eq!(summary("🎉[x](b.md)\n").links, [at(1, 2, "b.md")]);
+    }
+
+    #[test]
+    fn fr_7_summarize_stores_the_slugs() {
+        let summary = summary("# A\n## A\n\n[x](#a)\n\n# B c\n");
+        assert_eq!(summary.slugs, set(&["a", "a-1", "b-c"]));
+        assert!(summary.sections.is_empty());
+    }
+
+    #[test]
+    fn summarize_edge_cases() {
+        for text in ["", " \n\t\n", "```\n# A\n[x](b.md)\n```\n"] {
+            let summary = summary(text);
+            assert!(summary.links.is_empty(), "{text:?}");
+            assert!(summary.slugs.is_empty(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn fr_4_check_all_reports_a_missing_anchor_of_the_same_file() {
+        let text = "# A\n\n日本 [x](#a) [y](#nope)\n";
+        let expected = doc(text).finding(3, 12, Severity::Error, "anchor not found: #nope");
+        let config = RuleConfig::defaults(&LinkIntegrity);
+        assert_eq!(
+            LinkIntegrity.check_all(&[summary(text)], &config),
+            [expected]
+        );
+        assert_eq!(LinkIntegrity.check_all(&[], &config), []);
     }
 
     #[test]
