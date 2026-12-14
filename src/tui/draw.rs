@@ -87,7 +87,7 @@ fn tab_bar(app: &App) -> Line<'static> {
 fn hint_line(app: &App) -> String {
     let text = match (&app.modal, app.tab, app.option) {
         (Modal::Command(text), ..) => return format!(":{text}_"),
-        (Modal::Files(..), ..) => "j/k move  Space toggle  a all  Esc close",
+        (Modal::Files(..), ..) => "j/k move  l/h open/close  Space toggle  a all  Esc close",
         (Modal::Input(_) | Modal::Quit | Modal::Delete | Modal::Presets | Modal::Fix, ..) => {
             "Enter apply  Esc cancel"
         }
@@ -347,22 +347,34 @@ fn popup(app: &App, frame: &mut Frame, area: Rect) {
     );
 }
 
-/// The `Files` popup: the tree of the files of the targets, each row checked unless
-/// excluded and indented by its depth, or `No files.` (FR-74, FR-76, FR-86). At most 4
-/// rows shorter than the screen; the list scrolls.
+/// The `Files` popup: the shown rows of the tree of the files of the targets (FR-91),
+/// each row checked when it will be linted, indented by its depth and directory rows with
+/// their fold marker, or `No files.` (FR-74, FR-76, FR-86). At most 4 rows shorter than
+/// the screen; the list scrolls.
 fn files_popup(app: &App, frame: &mut Frame, area: Rect, rows: &[FileRow], selected: usize) {
-    let height = (rows.len().max(1) as u16 + 2).min(area.height.saturating_sub(4));
+    let shown = super::shown(rows);
+    let height = (shown.len().max(1) as u16 + 2).min(area.height.saturating_sub(4));
     let area = area.centered(Constraint::Length(60), Constraint::Length(height));
     frame.render_widget(Clear, area);
     let block = Block::bordered().title("Files");
-    let line = |(index, row): (usize, &FileRow)| {
+    let line = |&index: &usize| {
+        let row = &rows[index];
         let mark = if app.row_checked(rows, index) {
             "[x]"
         } else {
             "[ ]"
         };
-        Line::from(format!("{}{mark} {}", "  ".repeat(row.depth), row.name))
+        let fold = match (row.dir, row.open) {
+            (false, _) => "",
+            (true, false) => "▸ ",
+            (true, true) => "▾ ",
+        };
+        Line::from(format!(
+            "{}{fold}{mark} {}",
+            "  ".repeat(row.depth),
+            row.name
+        ))
     };
-    let lines = rows.iter().enumerate().map(line).collect();
+    let lines = shown.iter().map(line).collect();
     entries(frame, area, block, lines, Some(selected), "No files.");
 }

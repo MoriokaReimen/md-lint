@@ -61,8 +61,7 @@ fn ac_4_skips_built_in_acronyms() {
 fn ac_5_skips_acronyms_of_the_config_file() {
     let sandbox = Sandbox::new("acronym_ac_5");
     sandbox
-        .write(
-            ".md-lint.toml",
+        .write_config(
             "[[acronyms]]\nname = \"RAG\"\nexpansion = \"Retrieval-Augmented Generation\"\n",
         )
         .write("a.md", AC_1_FILE);
@@ -110,10 +109,7 @@ fn ac_8_reports_inconsistent_forms() {
 fn ac_9_option_known_is_an_unknown_key() {
     let sandbox = Sandbox::new("acronym_ac_9");
     sandbox
-        .write(
-            ".md-lint.toml",
-            "[rules.acronym-definition]\nknown = [\"RAG\"]\n",
-        )
+        .write_config("[rules.acronym-definition]\nknown = [\"RAG\"]\n")
         .write("a.md", AC_1_FILE);
     assert_eq!(
         sandbox.run(&["--rule", "acronym-definition", "a.md"]),

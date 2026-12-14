@@ -78,10 +78,7 @@ fn ac_5_reports_english_instruction() {
 #[test]
 fn ac_6_longest_extra_reference_wins_at_same_start() {
     let sandbox = Sandbox::new("context_clarity_ac_6");
-    sandbox.write(
-        ".md-lint.toml",
-        "[rules.context-clarity]\nextra_references = [\"上記の\"]\n",
-    );
+    sandbox.write_config("[rules.context-clarity]\nextra_references = [\"上記の\"]\n");
     sandbox.write("a.md", "上記の値。As mentioned earlier, it works.\n");
     assert_eq!(
         sandbox.run(&ARGS),
@@ -96,9 +93,7 @@ fn ac_6_longest_extra_reference_wins_at_same_start() {
 #[test]
 fn ac_7_extra_references_and_instructions() {
     let sandbox = Sandbox::new("context_clarity_ac_7");
-    sandbox.write(
-        ".md-lint.toml",
-        "[rules.context-clarity]\nextra_references = [\"前出\"]\nextra_instructions = [\"状況次第で\"]\n",
+    sandbox.write_config("[rules.context-clarity]\nextra_references = [\"前出\"]\nextra_instructions = [\"状況次第で\"]\n",
     );
     sandbox.write("a.md", "前出の値を状況次第で変える。\n");
     assert_eq!(

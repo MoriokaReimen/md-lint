@@ -3,7 +3,7 @@ type: Requirement
 title: Automatic fixing
 description: Option --fix edits the input files to repair the few findings that have exactly one safe repair, then reports the findings that are left.
 status: draft
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-13T14:21:55Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-14T00:00:00Z" }
 ---
 
 # Automatic fixing
@@ -20,7 +20,7 @@ Only three kinds of finding are fixed; every other finding is reported unchanged
   - a run of blank lines (spec [markup-noise](../markup-noise/requirement.md) FR-1);
   - `#` characters not followed by a space (spec [syntax-lint](../syntax-lint/requirement.md) FR-2).
 
-  A finding of a rule that does not run (contract C-11, C-26, C-28) and a finding in an excluded file (contract C-39) are not fixed.
+  A finding of a rule that does not run (contract C-11, C-26, C-28) and a finding in a file that `target` does not select (contract C-39) are not fixed.
 - FR-3: The fix of a term variant replaces the variant at the finding's position with the preferred term.
 - FR-4: When the text of the file at the position of a term-variant finding is not exactly the variant, no fix is made and the finding is reported.
 - FR-5: The fix of a run of blank lines removes the last lines of the run, so that `max_blank_lines` lines of the run are left.
@@ -45,7 +45,7 @@ In these criteria `<terms>` stands for the configuration `"[[terms]]\npreferred 
 - AC-4 (FR-6): Given an empty `.md-lint.toml` and `a.md` = `"# A\n\n##B\n"`, when `md-lint --fix --rule syntax-lint a.md`, then `a.md` is `"# A\n\n## B\n"`, stdout is empty, stderr is `md-lint: fixed a.md (1 fixes)` and exit code is 0.
 - AC-5 (FR-2): Given `<terms>` and `a.md` = `"# A\n\nUse Github.\n"`, when `md-lint --fix --rule heading-hierarchy a.md`, then `a.md` is unchanged, stdout is empty, stderr is empty and exit code is 0.
 - AC-6 (FR-2): Given `.md-lint.toml` = `<terms>` followed by `"\n[rules.word-lint]\nenabled = false\n"` and `a.md` = `"# A\n\nUse Github.\n"`, when `md-lint --fix a.md`, then `a.md` is unchanged and stderr is empty.
-- AC-7 (FR-2): Given `.md-lint.toml` = `"exclude = [\"a.md\"]\n"` followed by `<terms>` and `a.md` = `"# A\n\nUse Github.\n"`, when `md-lint --fix --rule word-lint a.md`, then `a.md` is unchanged, stdout is empty, stderr is empty and exit code is 0.
+- AC-7 (FR-2): Given `.md-lint.toml` = `"target = [\"b.md\"]\n"` followed by `<terms>` and `a.md` = `"# A\n\nUse Github.\n"`, when `md-lint --fix --rule word-lint a.md`, then `a.md` is unchanged, stdout is empty, stderr is empty and exit code is 0.
 - AC-8 (FR-1): Given `<terms>` and `a.md` = `"# A\n### Github\n"`, when `md-lint --fix --rule word-lint --rule heading-hierarchy a.md`, then:
   - `a.md` is `"# A\n### GitHub\n"`;
   - stdout is `a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]`;

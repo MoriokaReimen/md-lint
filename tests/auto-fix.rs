@@ -11,7 +11,7 @@ const USE_GITHUB: &str = "# A\n\nUse Github.\n";
 /// A sandbox with `.md-lint.toml` = `config` and `a.md` = `a`.
 fn sandbox(name: &str, config: &str, a: &str) -> Sandbox {
     let sandbox = Sandbox::new(name);
-    sandbox.write(".md-lint.toml", config).write("a.md", a);
+    sandbox.write_config(config).write("a.md", a);
     sandbox
 }
 
@@ -82,9 +82,12 @@ fn ac_6_finding_of_a_disabled_rule_is_not_fixed() {
 }
 
 #[test]
-fn ac_7_excluded_file_is_not_fixed() {
-    let config = format!("exclude = [\"a.md\"]\n{TERMS}");
-    let sandbox = sandbox("auto_fix_ac_7", &config, USE_GITHUB);
+fn ac_7_file_not_selected_by_target_is_not_fixed() {
+    let sandbox = Sandbox::new("auto_fix_ac_7");
+    // The AC gives a `target` key, so contract C-43 adds none.
+    sandbox
+        .write(".md-lint.toml", format!("target = [\"b.md\"]\n{TERMS}"))
+        .write("a.md", USE_GITHUB);
     let result = sandbox.run(&["--fix", "--rule", "word-lint", "a.md"]);
     assert_eq!(result, out("", 0));
     assert_eq!(a_md(&sandbox), USE_GITHUB);

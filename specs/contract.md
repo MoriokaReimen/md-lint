@@ -3,7 +3,7 @@ type: Contract
 title: App-wide contract
 description: CLI conventions, output format, exit codes and configuration that every md-lint rule must follow.
 status: draft
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-13T14:21:55Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-14T00:00:00Z" }
 ---
 
 # App-wide contract
@@ -49,7 +49,7 @@ Each feature spec defines one rule; its rule ID is the feature name.
 
 ### Configuration
 - C-24: `--config <FILE>` names the configuration file. Without it, `.md-lint.toml` in the current directory is used if it exists. Otherwise every rule uses its defaults, and a lint run then creates `.md-lint.toml` (spec [init](init/requirement.md) FR-8 to FR-11).
-  An acceptance criterion in a feature spec that does not mention `.md-lint.toml` assumes an empty `.md-lint.toml` exists, so a lint run writes no file and prints no `created` line.
+  An acceptance criterion in a feature spec that does not mention `.md-lint.toml` assumes `.md-lint.toml` = `"target = [\"**\"]\n"` exists, so every file is linted (C-39), a lint run writes no file and prints no `created` line.
 - C-25: A `--config` file that does not exist prints `md-lint: <file>: No such file or directory` to stderr and exits with code 2 without linting.
 - C-26: Each rule is configured in a table `[rules.<rule-id>]`. Every rule accepts two keys:
   - `enabled` (boolean, default `true`).
@@ -57,7 +57,7 @@ Each feature spec defines one rule; its rule ID is the feature name.
 
   Rule-specific keys are defined in each feature spec. Besides `rules`, the only top-level keys are these:
   - the dictionary tables `[[terms]]` and `[[acronyms]]` (spec [config-dictionary](config-dictionary/requirement.md));
-  - `exclude` (C-39).
+  - `target` (C-39).
 - C-27: A configuration is invalid when any of these holds:
   - it is not valid TOML;
   - it names an unknown rule;
@@ -66,10 +66,14 @@ Each feature spec defines one rule; its rule ID is the feature name.
 
   An invalid configuration prints `md-lint: <file>: invalid config: <detail>` to stderr and exits with code 2 without linting. For an unknown rule `<detail>` is `unknown rule '<rule-id>'`; for an unknown key it is `unknown key '<dotted.key>'`.
 - C-28: `--rule` (C-11) runs a rule even when the configuration sets `enabled = false` for it.
-- C-39: The configuration may have a top-level key `exclude`, an array of strings. A file (C-4, C-5) is not linted, and does not count as linted, when its displayed path (C-6) with every leading `./` removed matches an entry of `exclude` with every leading `./` removed.
-  Each entry is a glob pattern: `*` and `?` match within one path segment, `**` matches across directories, `[...]` is a character class, `{a,b}` matches either alternative and `\` escapes the next character. An entry without these characters matches only the identical path. No other path normalization is done.
-- C-40: An `exclude` value that is not an array of strings makes the configuration invalid (C-27) with `<detail>` = `invalid value for 'exclude': expected array of strings`.
-- C-41: An `exclude` entry that is not a valid glob pattern makes the configuration invalid (C-27) with `<detail>` = `invalid pattern in 'exclude': '<entry>'`.
+- C-39: The configuration may have a top-level key `target`, an array of strings (spec [target](target/requirement.md)). A file (C-4, C-5) is linted, and counts as linted, only when `target` selects it. A file that `target` does not select is not linted and does not count as linted. Without a `target` key, or with an empty array, no file is linted.
+  `target` selects a file when its displayed path (C-6) with every leading `./` removed, `<p>`, matches an entry with every leading `./` removed and then every trailing `/` removed, `<e>`:
+  - `<p>` matches `<e>` as a glob pattern: `*` and `?` match within one path segment, `**` matches across directories, `[...]` is a character class, `{a,b}` matches either alternative and `\` escapes the next character. An entry without these characters matches only the identical path. No other path normalization is done.
+  - or `<p>` matches the glob pattern `<e>/**`, so an entry that names a directory selects every file below it;
+  - or `<e>` is `.` or empty, which selects every file.
+- C-40: A `target` value that is not an array of strings makes the configuration invalid (C-27) with `<detail>` = `invalid value for 'target': expected array of strings`.
+- C-41: A `target` entry that is not a valid glob pattern makes the configuration invalid (C-27) with `<detail>` = `invalid pattern in 'target': '<entry>'`.
+- C-43: An acceptance criterion in a feature spec other than specs [target](target/requirement.md), [init](init/requirement.md) and [tui](tui/requirement.md) that gives the text of `.md-lint.toml` without a `target` key reads as if that text started with the line `target = ["**"]`.
 
 ### Execution
 - C-34: md-lint runs on a tokio multi-thread runtime (`#[tokio::main]`).

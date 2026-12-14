@@ -116,10 +116,7 @@ fn ac_9_reports_phone_number_and_private_ip() {
 fn ac_10_allow_option_suppresses_match() {
     let sandbox = Sandbox::new("secret_pattern_ac_10");
     sandbox
-        .write(
-            ".md-lint.toml",
-            "[rules.secret-pattern]\nallow = [\"taro@corp.co.jp\"]\n",
-        )
+        .write_config("[rules.secret-pattern]\nallow = [\"taro@corp.co.jp\"]\n")
         .write("a.md", AC_8_FILE);
     assert_eq!(sandbox.run(&ARGS), out("", 0));
 }

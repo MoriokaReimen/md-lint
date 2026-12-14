@@ -8,7 +8,10 @@ use common::{Run, Sandbox, out};
 fn lint(name: &str, files: &[(&str, &str)]) -> Run {
     let sandbox = Sandbox::new(name);
     for (file, content) in files {
-        sandbox.write(file, content);
+        match *file {
+            ".md-lint.toml" => sandbox.write_config(content),
+            _ => sandbox.write(file, content),
+        };
     }
     sandbox.run(&["--rule", "redundant-expression", "a.md"])
 }

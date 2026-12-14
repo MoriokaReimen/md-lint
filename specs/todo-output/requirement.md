@@ -3,7 +3,7 @@ type: Requirement
 title: TODO list output
 description: Write all findings of a run to a Markdown task list (todo-<time>.md) grouped by file.
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: "2026-12-12T12:01:16Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-14T00:00:00Z" }
 ---
 
 # TODO list output
@@ -28,7 +28,7 @@ They change neither stdout nor the exit code.
 - FR-7: When the TODO file cannot be written, md-lint prints `md-lint: <FILE>: <reason>` to stderr, where `<reason>` is the operating system's error description without an `(os error N)` suffix, and the exit code is 2.
 - FR-8: The TODO file is written even when a runtime error (contract C-22, C-23) occurred for some input path; it lists the findings of the other files.
 - FR-9: Without `--todo` or `--todo-file`, no TODO file is written.
-- FR-10: The default configuration (spec [init](../init/requirement.md) FR-3) has `exclude = ["todo-*.md"]` (contract C-39), so TODO files written by FR-1 are not linted.
+- FR-10: (removed)
 
 ## Acceptance Criteria
 - AC-1 (FR-1, FR-3, FR-6): Given `a.md` = `"# A\n### B\n"`.
@@ -60,7 +60,7 @@ They change neither stdout nor the exit code.
   - exit code is 2;
   - the TODO file `todo-<time>.md` is `"# md-lint TODO\n\n## a.md\n\n- [ ] a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]\n"`.
 - AC-8 (FR-9): Given `a.md` = `"# A\n### B\n"`, when `md-lint --rule heading-hierarchy a.md`, then exit code is 1 and no file matching `todo-*.md` exists.
-- AC-9 (FR-10): Given the file written by `md-lint --init`, `a.md` = `"# A\n## B\n"` and `todo-20261213T102030.md` = `"# A\n### B\n"`, when `md-lint --rule heading-hierarchy .`, then stdout is empty, stderr is empty and exit code is 0.
+- AC-9: (removed)
 
 ## Out of Scope
 - Merging with or keeping ticked items of an existing TODO file.

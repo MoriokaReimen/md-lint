@@ -3,7 +3,7 @@ type: Requirement
 title: Default configuration file generation
 description: Option --init, or a finished lint run, writes the default .md-lint.toml when it does not exist yet.
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: "2026-12-13T01:23:46Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-14T00:00:00Z" }
 ---
 
 # Default configuration file generation
@@ -35,7 +35,7 @@ A lint run also writes it to the current directory when it is missing, so every 
 - AC-6 (FR-3): Given the file written by `md-lint --init` and `a.md` = `"# A\n## B\n"`, when `md-lint --rule heading-hierarchy a.md`, then exit code is 0 and stderr is empty.
 - AC-7: (removed)
 - AC-8 (FR-8, FR-9): Given an empty directory and `a.md` = `"# A\n## B\n"`, when `md-lint --rule heading-hierarchy a.md`, then stdout is empty, stderr is `md-lint: created .md-lint.toml` and exit code is 0. `.md-lint.toml` equals the repository's `.md-lint.toml`.
-- AC-9 (FR-8, FR-9): Given an empty directory and `a.md` = `"# A\n### B\n"`, when `md-lint --rule heading-hierarchy a.md`, then stdout is `a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]`, stderr is `md-lint: created .md-lint.toml` and exit code is 1. `.md-lint.toml` exists.
+- AC-9 (FR-8, FR-9): Given an empty directory and `a.md` = `"# A\n### B\n"`, when `md-lint --rule heading-hierarchy a.md`, then stdout is empty, because the default configuration has no `target` key (contract C-39), stderr is `md-lint: created .md-lint.toml` and exit code is 0. `.md-lint.toml` exists.
 - AC-10 (FR-10): Given `.md-lint.toml` = `""` and `a.md` = `"# A\n## B\n"`, when `md-lint --rule heading-hierarchy a.md`, then stderr is empty, exit code is 0 and `.md-lint.toml` is still `""`.
 - AC-11 (FR-10): Given an empty directory `conf`, `conf/lint.toml` = `""` and `a.md` = `"# A\n## B\n"`, when `md-lint --config conf/lint.toml --rule heading-hierarchy a.md`, then stderr is empty, exit code is 0 and `.md-lint.toml` does not exist.
 - AC-12 (FR-10): Given an empty directory, when `md-lint --rule heading-hierarchy missing.md`, then stderr is `md-lint: missing.md: No such file or directory`, exit code is 2 and `.md-lint.toml` does not exist.

@@ -84,16 +84,11 @@ fn ac_8_clean_lint_run_creates_default_config() {
 }
 
 #[test]
-fn ac_9_lint_run_with_errors_creates_config_after_findings() {
+fn ac_9_lint_run_without_target_lints_nothing_and_creates_config() {
     let sandbox = Sandbox::empty("init_ac_9");
     sandbox.write("a.md", "# A\n### B\n");
     let run = sandbox.run(&["--rule", "heading-hierarchy", "a.md"]);
-    let expected = Run {
-        stdout: "a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]\n".to_string(),
-        stderr: "md-lint: created .md-lint.toml\n".to_string(),
-        code: Some(1),
-    };
-    assert_eq!(run, expected);
+    assert_eq!(run, stderr_only("md-lint: created .md-lint.toml\n", 0));
     assert!(sandbox.read(".md-lint.toml").is_some());
 }
 

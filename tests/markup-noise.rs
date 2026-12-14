@@ -9,7 +9,7 @@ use common::{Run, Sandbox, out};
 fn lint(name: &str, config: Option<&str>, text: &str) -> Run {
     let sandbox = Sandbox::new(name);
     if let Some(config) = config {
-        sandbox.write(".md-lint.toml", config);
+        sandbox.write_config(config);
     }
     sandbox.write("a.md", text);
     sandbox.run(&["--rule", "markup-noise", "a.md"])

@@ -20,7 +20,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use tokio::sync::oneshot;
 use toml_edit::DocumentMut;
 
-use crate::config::{Config, exclude_dir_entry, exclude_entry, preset_terms, trim_dot_slash};
+use crate::config::{Config, preset_terms, target_dir_entry, target_entry, trim_dot_slash};
 use crate::finding::Severity;
 use crate::rules::acronym_definition::is_acronym;
 use crate::rules::word_lint::{Acronym, Term};
@@ -76,7 +76,8 @@ enum Modal {
     Command(String),
     /// The `Keys` popup of FR-51.
     Help,
-    /// The `Files` popup of FR-74: the rows of the tree and the selected row.
+    /// The `Files` popup of FR-74: the rows of the tree and the selected row among the
+    /// shown rows (FR-91).
     Files(Vec<FileRow>, usize),
 }
 
@@ -91,16 +92,41 @@ struct FileRow {
     depth: usize,
     /// True for a directory row.
     dir: bool,
+    /// True for an expanded directory row (FR-91).
+    open: bool,
 }
 
 impl FileRow {
-    /// The row's `exclude` entry (FR-77 for a file, FR-87 for a directory).
+    /// The row's `target` entry (FR-77 for a file, FR-87 for a directory).
     fn entry(&self) -> String {
         if self.dir {
-            exclude_dir_entry(&self.path)
+            target_dir_entry(&self.path)
         } else {
-            exclude_entry(&self.path)
+            target_entry(&self.path)
         }
+    }
+}
+
+/// The indices of the rows of the `Files` popup that are shown: every row not inside a
+/// collapsed directory row (FR-91).
+fn shown(rows: &[FileRow]) -> Vec<usize> {
+    let mut hidden_below = None;
+    let mut indices = Vec::new();
+    for (index, row) in rows.iter().enumerate() {
+        if hidden_below.is_some_and(|depth| row.depth > depth) {
+            continue;
+        }
+        hidden_below = (row.dir && !row.open).then_some(row.depth);
+        indices.push(index);
+    }
+    indices
+}
+
+/// Expands (`open`) or collapses the directory row `index` of the `Files` popup
+/// (FR-92, FR-93). A file row or no row is left as it is.
+fn fold(rows: &mut [FileRow], index: Option<usize>, open: bool) {
+    if let Some(row) = index.and_then(|index| rows.get_mut(index)) {
+        row.open = open && row.dir;
     }
 }
 
@@ -122,6 +148,7 @@ fn target_rows(base: &Path, target: &String, rows: &mut Vec<FileRow>) {
         path,
         depth,
         dir,
+        open: false,
     };
     // A file target is displayed as given; a file found in a directory never is.
     if files.first().is_none_or(|file| file == target) {
@@ -391,103 +418,115 @@ impl App {
         }
     }
 
-    /// A key while the `Files` popup is open (FR-76 to FR-79, FR-87): `Esc`, `f` and `q`
-    /// close it, `Space` and `a` toggle rows, move keys move; every other key is ignored.
-    fn files_key(&mut self, rows: Vec<FileRow>, selected: usize, code: KeyCode) {
+    /// A key while the `Files` popup is open (FR-76 to FR-79, FR-87, FR-91 to FR-93):
+    /// `Esc`, `f` and `q` close it, `Space` and `a` toggle rows, `l`/`h` and the arrows
+    /// expand and collapse directory rows, move keys move; every other key is ignored.
+    fn files_key(&mut self, mut rows: Vec<FileRow>, selected: usize, code: KeyCode) {
+        let index = shown(&rows).get(selected).copied();
         match code {
             KeyCode::Esc | KeyCode::Char('f' | 'q') => return,
-            KeyCode::Char(' ') => match rows.get(selected) {
-                Some(row) if row.dir => self.toggle_dir(&rows, selected),
-                Some(row) => self.toggle_file(&row.path),
-                None => {}
-            },
+            KeyCode::Char(' ') => self.toggle_row(&rows, index),
             KeyCode::Char('a') => self.toggle_all(&rows),
+            KeyCode::Char('l') | KeyCode::Right | KeyCode::Enter => fold(&mut rows, index, true),
+            KeyCode::Char('h') | KeyCode::Left => fold(&mut rows, index, false),
             _ => {}
         }
         self.modal = Modal::Files(rows, selected);
         self.move_key(code);
     }
 
+    /// `Space` on row `index` of the `Files` popup, if any: toggles a directory (FR-87) or
+    /// a file (FR-77).
+    fn toggle_row(&mut self, rows: &[FileRow], index: Option<usize>) {
+        match index.map(|index| (index, &rows[index])) {
+            Some((index, row)) if row.dir => self.toggle_dir(rows, index),
+            Some((_, row)) => self.toggle_file(&row.path),
+            None => {}
+        }
+    }
+
     /// Whether row `index` of the `Files` popup is drawn `[x]`: a file that will be
     /// linted (FR-74), or a directory with at least one such file inside (FR-86).
     fn row_checked(&self, rows: &[FileRow], index: usize) -> bool {
-        let linted = |row: &FileRow| !row.dir && !self.config.excludes(&row.path);
+        let linted = |row: &FileRow| !row.dir && self.config.selects(&row.path);
         linted(&rows[index]) || inside(rows, index).iter().any(linted)
     }
 
-    /// Replaces `exclude` by `exclude`; the configuration counts as changed (FR-9).
-    fn set_exclude(&mut self, exclude: &[String]) {
-        edit::set_exclude(&mut self.doc, exclude);
+    /// Replaces `target` by `target`; the configuration counts as changed (FR-9).
+    fn set_target(&mut self, target: &[String]) {
+        edit::set_target(&mut self.doc, target);
         self.refresh();
         self.config_changed = true;
     }
 
-    /// `exclude` without the entries that, with every leading `./` removed, are in `drop`.
-    fn exclude_without(&self, drop: &[String]) -> Vec<String> {
+    /// `target` without the entries that, with every leading `./` removed, are in `drop`.
+    fn target_without(&self, drop: &[String]) -> Vec<String> {
         let kept = |entry: &&String| !drop.iter().any(|d| d == trim_dot_slash(entry));
-        self.config.exclude.iter().filter(kept).cloned().collect()
+        self.config.target.iter().filter(kept).cloned().collect()
     }
 
-    /// Checks `path` by removing every `exclude` entry equal to its own entry or its plain
-    /// path, or unchecks it by appending its own entry (FR-77, [`exclude_entry`]). Other
-    /// entries stay (FR-80). A file matched by another entry stays as it is and the status
-    /// line names the entry (FR-85).
+    /// Unchecks `path` by removing every `target` entry equal to its own entry or its plain
+    /// path, or checks it by appending its own entry (FR-77, [`target_entry`]). Other
+    /// entries stay (FR-80). A checked file selected by another entry stays as it is and the
+    /// status line names the entry (FR-85).
     fn toggle_file(&mut self, path: &str) {
-        if let Some(entry) = self.config.excluding_pattern(path, &[]) {
-            self.status = format!("excluded by pattern '{entry}'");
+        if let Some(entry) = self.config.selecting_pattern(path, &[]) {
+            self.status = format!("selected by pattern '{entry}'");
             return;
         }
-        let own = exclude_entry(path);
-        let mut exclude = self.config.exclude.clone();
-        if self.config.excludes(path) {
-            exclude = self.exclude_without(&[own, trim_dot_slash(path).to_string()]);
+        let own = target_entry(path);
+        let mut target = self.config.target.clone();
+        if self.config.selects(path) {
+            target = self.target_without(&[own, trim_dot_slash(path).to_string()]);
         } else {
-            exclude.push(own);
+            target.push(own);
         }
-        self.set_exclude(&exclude);
+        self.set_target(&target);
     }
 
     /// `Space` on the directory row `index` (FR-87): removes the directory's entry when
-    /// `exclude` holds it, else appends it when the row is `[x]`, else removes the entries
+    /// `target` holds it, else appends it when the row is `[ ]`, else removes the entries
     /// of the rows inside. When there is none to remove, the status line names the entry
-    /// that excludes the first file inside.
+    /// that selects the first checked file inside.
     fn toggle_dir(&mut self, rows: &[FileRow], index: usize) {
         let own = rows[index].entry();
         let inner = inside(rows, index);
-        let mut exclude = self.exclude_without(std::slice::from_ref(&own));
-        if exclude.len() == self.config.exclude.len() {
+        let mut target = self.target_without(std::slice::from_ref(&own));
+        if target.len() == self.config.target.len() {
             if self.row_checked(rows, index) {
-                exclude.push(own);
-            } else {
                 let entries: Vec<String> = inner.iter().map(FileRow::entry).collect();
-                exclude = self.exclude_without(&entries);
+                target = self.target_without(&entries);
+            } else {
+                target.push(own);
             }
         }
-        if exclude.len() != self.config.exclude.len() {
-            return self.set_exclude(&exclude);
+        if target != self.config.target {
+            return self.set_target(&target);
         }
-        let file = inner.iter().find(|row| !row.dir);
-        if let Some(entry) = file.and_then(|row| self.config.excluding_pattern(&row.path, &[])) {
-            self.status = format!("excluded by pattern '{entry}'");
+        let file = inner
+            .iter()
+            .find(|row| !row.dir && self.config.selects(&row.path));
+        if let Some(entry) = file.and_then(|row| self.config.selecting_pattern(&row.path, &[])) {
+            self.status = format!("selected by pattern '{entry}'");
         }
     }
 
-    /// Unchecks every file when all are checked, else removes the entry of every directory
-    /// row and checks every file, toggling the files one by one in list order (FR-78).
-    /// Files matched by an entry that is neither their own nor a directory row's are left
-    /// out (FR-85).
+    /// Checks every file when some file is unchecked, else removes the entry of every
+    /// directory row and unchecks every file, toggling the files one by one in list order,
+    /// hidden rows included (FR-78). Files selected by an entry that is neither their own
+    /// nor a directory row's are left out (FR-85).
     fn toggle_all(&mut self, rows: &[FileRow]) {
         let (dirs, files): (Vec<&FileRow>, Vec<&FileRow>) = rows.iter().partition(|row| row.dir);
         let dirs: Vec<String> = dirs.into_iter().map(FileRow::entry).collect();
-        let free = |row: &&FileRow| self.config.excluding_pattern(&row.path, &dirs).is_none();
+        let free = |row: &&FileRow| self.config.selecting_pattern(&row.path, &dirs).is_none();
         let files: Vec<&FileRow> = files.into_iter().filter(free).collect();
-        let check = files.iter().any(|row| self.config.excludes(&row.path));
-        let exclude = self.exclude_without(&dirs);
-        if check && exclude.len() != self.config.exclude.len() {
-            self.set_exclude(&exclude);
+        let check = files.iter().any(|row| !self.config.selects(&row.path));
+        let target = self.target_without(&dirs);
+        if !check && target.len() != self.config.target.len() {
+            self.set_target(&target);
         }
         for row in files {
-            if self.config.excludes(&row.path) == check {
+            if self.config.selects(&row.path) != check {
                 self.toggle_file(&row.path);
             }
         }
@@ -515,7 +554,7 @@ impl App {
         let options = rules::all()[self.rule].options().len();
         let findings = self.outcome.as_ref().map_or(0, |run| run.findings.len());
         match (&mut self.modal, self.tab, self.option.as_mut()) {
-            (Modal::Files(files, selected), ..) => (selected, files.len()),
+            (Modal::Files(files, selected), ..) => (selected, shown(files).len()),
             (_, 0, _) => (&mut self.scroll, findings),
             (_, 1, _) if self.acronym_focus => (&mut self.acronym, self.acronyms.len()),
             (_, 1, _) => (&mut self.term, self.terms.len()),
@@ -967,7 +1006,7 @@ impl App {
         };
         let (mut written, mut failure) = (0, None);
         for path in runner::tui_files(&self.dir, &self.targets) {
-            if settings.config.excludes(&path) {
+            if !settings.config.selects(&path) {
                 continue;
             }
             match runner::fix_file(&self.dir, &path, &settings) {
@@ -1120,6 +1159,8 @@ mod tests {
     /// The body of the configuration saved by AC-7, AC-25 and AC-27 (FR-72, FR-73).
     const ACRONYM_DISABLED: &str = "# Acronyms such as RAG must be spelled out at first use. Known acronyms come from a built-in list and the [[acronyms]] of the configuration.\n[rules.acronym-definition]\n# Whether the rule runs (true or false).\nenabled = false\n";
     const DICT_TITLE: &str = "Dictionary: .md-lint.toml";
+    /// The configuration that selects every file (contract C-39), as AC-15 gives it.
+    const TARGET_ALL: &str = "target = [\"**\"]\n";
 
     /// `<config header>` followed by `body`.
     fn config_text(body: &str) -> String {
@@ -1156,6 +1197,12 @@ mod tests {
         /// The TUI started on an empty `.md-lint.toml`, so it has no preset terms (FR-66).
         fn empty_app(&self, targets: &[&str]) -> App {
             self.write(".md-lint.toml", "");
+            self.app(targets)
+        }
+
+        /// The TUI started on `.md-lint.toml` = [`TARGET_ALL`], so `r` lints every file.
+        fn target_app(&self, targets: &[&str]) -> App {
+            self.write(".md-lint.toml", TARGET_ALL);
             self.app(targets)
         }
 
@@ -1872,7 +1919,7 @@ mod tests {
     async fn ac_15_fr_28_fr_29_run_lists_findings_and_summary() {
         let tmp = Tmp::new("ac_15");
         tmp.write("a.md", A_BAD);
-        let mut app = tmp.app(&["a.md"]);
+        let mut app = tmp.target_app(&["a.md"]);
         ch(&mut app, '1');
         ch(&mut app, 'r');
         // The result is only picked up by `poll`, so the run is still "running" here.
@@ -1891,7 +1938,7 @@ mod tests {
     async fn fr_28_keys_keep_working_while_linting() {
         let tmp = Tmp::new("fr_28");
         tmp.write("a.md", A_BAD);
-        let mut app = tmp.app(&["a.md"]);
+        let mut app = tmp.target_app(&["a.md"]);
         ch(&mut app, '1');
         ch(&mut app, 'r');
         ch(&mut app, '2');
@@ -1912,7 +1959,9 @@ mod tests {
         ch(&mut app, '1');
         ch(&mut app, 'r');
         finish_run(&mut app);
-        assert_shows(&app, "in 1 files");
+        // Without `.md-lint.toml` there is no `target`, so the run lints no file (contract
+        // C-39); AC-16 does not state the summary.
+        assert_shows(&app, "in 0 files");
         assert!(!shows(&app, "[heading-hierarchy]"));
         assert_eq!(tmp.read(".md-lint.toml"), None);
         assert!(!tmp.0.join(".md-lint.toml").exists());
@@ -1922,7 +1971,7 @@ mod tests {
     async fn fr_28_run_uses_the_unsaved_dictionary() {
         let tmp = Tmp::new("fr_28_dict");
         tmp.write("a.md", "# A\n\nサーバ\n");
-        let mut app = tmp.empty_app(&["a.md"]);
+        let mut app = tmp.target_app(&["a.md"]);
         ch(&mut app, '2');
         add_server_term(&mut app);
         ch(&mut app, '1');
@@ -1932,14 +1981,14 @@ mod tests {
             &app,
             "a.md:3:1: warning: 'サーバ' should be 'サーバー' [word-lint]",
         );
-        assert_eq!(tmp.read(".md-lint.toml").as_deref(), Some(""));
+        assert_eq!(tmp.read(".md-lint.toml").as_deref(), Some(TARGET_ALL));
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn fr_28_run_uses_the_unsaved_acronyms() {
         let tmp = Tmp::new("fr_28_acronyms");
         tmp.write("a.md", "# A\n\nRAGを使う。\n");
-        let mut app = tmp.empty_app(&["a.md"]);
+        let mut app = tmp.target_app(&["a.md"]);
         let finding = "a.md:3:1: warning: acronym 'RAG' is not defined at first use";
         ch(&mut app, '1');
         ch(&mut app, 'r');
@@ -1953,7 +2002,7 @@ mod tests {
         finish_run(&mut app);
         assert_shows(&app, "in 1 files");
         assert!(!shows(&app, finding));
-        assert_eq!(tmp.read(".md-lint.toml").as_deref(), Some(""));
+        assert_eq!(tmp.read(".md-lint.toml").as_deref(), Some(TARGET_ALL));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -2003,7 +2052,7 @@ mod tests {
     async fn ac_18_fr_31_t_writes_todo_time_md() {
         let tmp = Tmp::new("ac_18");
         tmp.write("a.md", A_BAD);
-        let mut app = tmp.app(&["a.md"]);
+        let mut app = tmp.target_app(&["a.md"]);
         ch(&mut app, '1');
         ch(&mut app, 't');
         assert!(
@@ -2019,10 +2068,14 @@ mod tests {
         assert_eq!(names.len(), 1, "{names:?}");
         assert!(!tmp.0.join("todo.md").exists());
         assert_status(&app, &format!("wrote {}", names[0]));
-        // What `md-lint --todo a.md` writes in that directory: the default-settings run,
-        // linted by absolute path here and shown relative to the directory.
+        // What `md-lint --todo a.md` writes in that directory: the run with AC-15's
+        // configuration, linted by absolute path here and shown relative to the directory.
         let path = tmp.0.join("a.md").to_string_lossy().into_owned();
-        let outcome = runner::lint(&[path], Arc::new(Settings::default())).await;
+        let settings = Settings {
+            config: Config::parse(TARGET_ALL).unwrap(),
+            ..Settings::default()
+        };
+        let outcome = runner::lint(&[path], Arc::new(settings)).await;
         let expected = todo::render(&outcome.findings).replace(
             &format!("{}{}", tmp.0.display(), std::path::MAIN_SEPARATOR),
             "",
@@ -2405,7 +2458,7 @@ mod tests {
     async fn ac_31_fr_48_fr_53_finding_colors_and_bar_chart() {
         let tmp = Tmp::new("ac_31");
         tmp.write("a.md", A_BAD);
-        let mut app = tmp.app(&["a.md"]);
+        let mut app = tmp.target_app(&["a.md"]);
         ch(&mut app, '1');
         ch(&mut app, 'r');
         finish_run(&mut app);
@@ -2428,7 +2481,7 @@ mod tests {
     async fn ac_31_fr_53_no_chart_without_findings() {
         let tmp = Tmp::new("ac_31_none");
         tmp.write("b.md", "Text.\n");
-        let mut app = tmp.app(&["b.md"]);
+        let mut app = tmp.target_app(&["b.md"]);
         ch(&mut app, '1');
         ch(&mut app, 'r');
         finish_run(&mut app);
@@ -2440,7 +2493,7 @@ mod tests {
     async fn fr_48_summary_line_is_bold() {
         let tmp = Tmp::new("fr_48");
         tmp.write("a.md", A_BAD);
-        let mut app = tmp.app(&["a.md"]);
+        let mut app = tmp.target_app(&["a.md"]);
         ch(&mut app, '1');
         ch(&mut app, 'r');
         finish_run(&mut app);
@@ -3092,24 +3145,32 @@ mod tests {
         assert_status(&app, "added 0 preset terms");
     }
 
-    // --- File selection (FR-74 to FR-82, FR-46, FR-51) ---
+    // --- File selection (FR-74 to FR-82, FR-85, FR-91 to FR-93, FR-46) ---
 
     /// The Lint tab key-hint line (FR-46).
     const LINT_HINT: &str = "j/k scroll  r run  f files  F fix  t todo  ? help  q quit";
     /// The key-hint line while the `Files` popup is open (FR-46).
-    const FILES_HINT: &str = "j/k move  Space toggle  a all  Esc close";
-    /// The comment line before an added `exclude` key (FR-82).
-    const EXCLUDE_COMMENT: &str =
-        "# Files that md-lint does not lint (paths as shown in the TUI).\n";
+    const FILES_HINT: &str = "j/k move  l/h open/close  Space toggle  a all  Esc close";
+    /// The comment line before an added `target` key (FR-82).
+    const TARGET_COMMENT: &str =
+        "# Files and directories that md-lint lints (paths as shown in the TUI).\n";
 
-    /// The TUI started on an empty `.md-lint.toml` with `a.md` and `b.md` (`A_BAD`) and no
-    /// PATH, then `1`, `f` (AC-50, AC-53, AC-54).
+    /// The TUI started on `.md-lint.toml` = `config` with `a.md` and `b.md` (`A_BAD`) and
+    /// no PATH, then `1`, `f` (AC-50, AC-53, AC-54). The directory row `./` is collapsed.
     fn files_popup(tmp: &Tmp, config: &str) -> App {
         tmp.write("a.md", A_BAD).write("b.md", A_BAD);
         tmp.write(".md-lint.toml", config);
         let mut app = tmp.app(&[]);
         ch(&mut app, '1');
         ch(&mut app, 'f');
+        app
+    }
+
+    /// [`files_popup`], then `l`, which expands the directory row `./` (FR-92), so the
+    /// rows are `./`, `a.md`, `b.md` and `./` is selected.
+    fn open_files_popup(tmp: &Tmp, config: &str) -> App {
+        let mut app = files_popup(tmp, config);
+        ch(&mut app, 'l');
         app
     }
 
@@ -3133,119 +3194,137 @@ mod tests {
     }
 
     #[test]
-    fn ac_50_fr_74_fr_77_fr_9_files_popup_lists_and_toggles_files() {
+    fn ac_50_fr_74_fr_91_fr_92_fr_77_fr_9_files_popup_lists_and_toggles_files() {
         let tmp = Tmp::new("ac_50");
         let mut app = files_popup(&tmp, "");
         assert_shows(&app, "Files");
-        assert_shows(&app, "[x] a.md");
-        assert_shows(&app, "[x] b.md");
-        assert_eq!(file_rows(&app), ["[x] ./", "  [x] a.md", "  [x] b.md"]);
+        assert_shows(&app, "▸ [ ] ./");
+        assert!(!shows(&app, "a.md"), "{}", screen(&app).join("\n"));
+        assert_eq!(file_rows(&app), ["▸ [ ] ./"]);
+        ch(&mut app, 'l');
+        assert_shows(&app, "▾ [ ] ./");
+        assert_shows(&app, "  [ ] a.md");
+        assert_shows(&app, "  [ ] b.md");
+        assert_eq!(file_rows(&app), ["▾ [ ] ./", "  [ ] a.md", "  [ ] b.md"]);
         assert!(!unsaved(&app), "{}", tab_bar(&app));
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
-        assert_shows(&app, "[ ] a.md");
-        assert_shows(&app, "[x] b.md");
+        assert_shows(&app, "▾ [x] ./");
+        assert_shows(&app, "[x] a.md");
+        assert_shows(&app, "[ ] b.md");
         assert!(tab_bar(&app).ends_with(" *"), "{:?}", tab_bar(&app));
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn ac_51_fr_81_fr_79_run_skips_unchecked_files() {
+    async fn ac_51_fr_81_fr_79_run_lints_only_checked_files() {
         let tmp = Tmp::new("ac_51");
-        let mut app = files_popup(&tmp, "");
+        let mut app = open_files_popup(&tmp, "");
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
         press(&mut app, KeyCode::Esc);
         ch(&mut app, 'r');
         finish_run(&mut app);
-        assert!(!shows(&app, "./a.md:"), "{}", screen(&app).join("\n"));
-        assert_shows(&app, "./b.md:2:1: error: heading level skipped (1 -> 3)");
+        assert!(!shows(&app, "./b.md:"), "{}", screen(&app).join("\n"));
+        assert_shows(&app, "./a.md:2:1: error: heading level skipped (1 -> 3)");
         assert_eq!(summary(&app), "1 errors, 1 warnings in 1 files");
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn fr_81_run_without_target_lints_no_file() {
+        let tmp = Tmp::new("fr_81_none");
+        tmp.write("a.md", A_BAD);
+        let mut app = tmp.empty_app(&[]);
+        ch(&mut app, '1');
+        ch(&mut app, 'r');
+        finish_run(&mut app);
+        assert!(!shows(&app, "./a.md:"), "{}", screen(&app).join("\n"));
+        assert_eq!(summary(&app), "0 errors, 0 warnings in 0 files");
+    }
+
     #[test]
-    fn ac_52_fr_82_fr_32_save_writes_exclude() {
+    fn ac_52_fr_82_fr_32_save_writes_target() {
         let tmp = Tmp::new("ac_52");
-        let mut app = files_popup(&tmp, "");
+        let mut app = open_files_popup(&tmp, "");
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         assert_eq!(
             tmp.read(".md-lint.toml").as_deref(),
-            Some(config_text(&format!("{EXCLUDE_COMMENT}exclude = [\"a.md\"]\n")).as_str())
+            Some(config_text(&format!("{TARGET_COMMENT}target = [\"a.md\"]\n")).as_str())
         );
         assert!(!unsaved(&app), "{}", tab_bar(&app));
     }
 
     #[test]
-    fn ac_53_fr_74_fr_80_fr_77_fr_82_existing_exclude_is_edited_in_place() {
+    fn ac_53_fr_74_fr_80_fr_77_fr_82_existing_target_is_edited_in_place() {
         let tmp = Tmp::new("ac_53");
-        let mut app = files_popup(&tmp, "exclude = [\"a.md\", \"gone.md\"]\n");
-        assert_shows(&app, "[ ] a.md");
-        assert_shows(&app, "[x] b.md");
+        let mut app = open_files_popup(&tmp, "target = [\"a.md\", \"gone.md\"]\n");
+        assert_shows(&app, "[x] a.md");
+        assert_shows(&app, "[ ] b.md");
         assert!(!shows(&app, "gone.md"));
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         assert_eq!(
             tmp.read(".md-lint.toml").as_deref(),
-            Some(config_text("exclude = [\"gone.md\"]\n").as_str())
+            Some(config_text("target = [\"gone.md\"]\n").as_str())
         );
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         assert_eq!(
             tmp.read(".md-lint.toml").as_deref(),
-            Some(config_text("exclude = [\"gone.md\", \"a.md\"]\n").as_str())
+            Some(config_text("target = [\"gone.md\", \"a.md\"]\n").as_str())
         );
     }
 
     #[test]
-    fn fr_77_fr_82_checking_removes_a_dot_slash_entry_and_the_empty_key() {
+    fn fr_77_fr_82_unchecking_removes_a_dot_slash_entry_and_the_empty_key() {
         let tmp = Tmp::new("fr_77_dot");
-        let mut app = files_popup(&tmp, "exclude = [\"./a.md\"]\n");
-        assert_shows(&app, "[ ] a.md");
+        let mut app = open_files_popup(&tmp, "target = [\"./a.md\"]\n");
+        assert_shows(&app, "[x] a.md");
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
-        assert_shows(&app, "[x] a.md");
+        assert_shows(&app, "[ ] a.md");
         assert!(unsaved(&app), "{}", tab_bar(&app));
         ctrl(&mut app, 's');
         assert_eq!(tmp.read(".md-lint.toml").as_deref(), Some(CONFIG_HEADER));
     }
 
     #[test]
-    fn fr_82_added_exclude_goes_before_the_first_table() {
+    fn fr_82_added_target_goes_before_the_first_table() {
         let tmp = Tmp::new("fr_82_first");
         let rules = "[rules.word-lint]\nenabled = false\n";
-        let mut app = files_popup(&tmp, rules);
+        let mut app = open_files_popup(&tmp, rules);
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         let text = tmp.read(".md-lint.toml").unwrap();
-        let key = format!("{EXCLUDE_COMMENT}exclude = [\"a.md\"]\n");
+        let key = format!("{TARGET_COMMENT}target = [\"a.md\"]\n");
         let at = text
             .find(&key)
-            .unwrap_or_else(|| panic!("no exclude:\n{text}"));
+            .unwrap_or_else(|| panic!("no target:\n{text}"));
         let table = text
             .find(rules)
             .unwrap_or_else(|| panic!("no table:\n{text}"));
         assert!(text.starts_with(CONFIG_HEADER), "{text}");
         assert!(at < table, "{text}");
-        assert_eq!(tmp.config(".md-lint.toml").exclude, ["a.md"]);
+        assert_eq!(tmp.config(".md-lint.toml").target, ["a.md"]);
     }
 
     #[test]
-    fn fr_82_added_exclude_keeps_the_header_above_and_one_empty_line_below() {
+    fn fr_82_added_target_keeps_the_header_above_and_one_empty_line_below() {
         let tmp = Tmp::new("fr_82_header");
         let rules = "[rules.markup-noise]\nmax_blank_lines = 1\n";
-        let mut app = files_popup(&tmp, &config_text(rules));
+        let mut app = open_files_popup(&tmp, &config_text(rules));
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
-        let expected = format!("{EXCLUDE_COMMENT}exclude = [\"a.md\"]\n\n{rules}");
+        let expected = format!("{TARGET_COMMENT}target = [\"a.md\"]\n\n{rules}");
         assert_eq!(
             tmp.read(".md-lint.toml").as_deref(),
             Some(config_text(&expected).as_str())
         );
-        // Checking the file again removes the key and gives the header back to the table.
+        // Unchecking the file again removes the key and gives the header back to the table.
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         assert_eq!(
@@ -3254,12 +3333,12 @@ mod tests {
         );
     }
 
-    /// Unchecks `./a.md` in a file `before`, saves and expects `<config header>` + `after`;
-    /// then checks it again, saves and expects `<config header>` + `before` without the
+    /// Checks `./a.md` in a file `before`, saves and expects `<config header>` + `after`;
+    /// then unchecks it again, saves and expects `<config header>` + `before` without the
     /// header (FR-77, FR-82, FR-34).
-    fn exclude_round_trip(name: &str, before: &str, after: &str) {
+    fn target_round_trip(name: &str, before: &str, after: &str) {
         let tmp = Tmp::new(name);
-        let mut app = files_popup(&tmp, before);
+        let mut app = open_files_popup(&tmp, before);
         let saved = |tmp: &Tmp| tmp.read(".md-lint.toml").unwrap_or_default();
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
@@ -3272,36 +3351,37 @@ mod tests {
     }
 
     #[test]
-    fn fr_82_fr_72_rule_comment_stays_on_its_table_after_an_added_exclude() {
-        exclude_round_trip(
+    fn fr_82_fr_72_rule_comment_stays_on_its_table_after_an_added_target() {
+        target_round_trip(
             "fr_82_fr_72",
             &config_text(ACRONYM_DISABLED),
-            &format!("{EXCLUDE_COMMENT}exclude = [\"a.md\"]\n\n{ACRONYM_DISABLED}"),
+            &format!("{TARGET_COMMENT}target = [\"a.md\"]\n\n{ACRONYM_DISABLED}"),
         );
     }
 
     #[test]
-    fn fr_82_fr_34_user_comment_stays_on_its_table_after_an_added_exclude() {
+    fn fr_82_fr_34_user_comment_stays_on_its_table_after_an_added_target() {
         let table = "# mine\n[rules.section-size]\nmax_tokens = 5\n";
-        exclude_round_trip(
+        target_round_trip(
             "fr_82_fr_34",
             table,
-            &format!("{EXCLUDE_COMMENT}exclude = [\"a.md\"]\n\n{table}"),
+            &format!("{TARGET_COMMENT}target = [\"a.md\"]\n\n{table}"),
         );
     }
 
     #[test]
-    fn fr_82_added_exclude_in_a_created_file_has_one_empty_line_before_the_terms() {
+    fn fr_82_added_target_in_a_created_file_has_one_empty_line_before_the_terms() {
         let tmp = Tmp::new("fr_82_created");
         tmp.write("a.md", A_BAD).write("b.md", A_BAD);
         let mut app = tmp.app(&[]);
         ch(&mut app, '1');
         ch(&mut app, 'f');
+        ch(&mut app, 'l');
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
         let expected = config_text(&format!(
-            "{EXCLUDE_COMMENT}exclude = [\"a.md\"]\n\n[[terms]]\n"
+            "{TARGET_COMMENT}target = [\"a.md\"]\n\n[[terms]]\n"
         ));
         let text = tmp.read(".md-lint.toml").unwrap();
         assert!(
@@ -3314,13 +3394,13 @@ mod tests {
     }
 
     #[test]
-    fn fr_82_added_exclude_stays_below_a_leading_user_comment() {
+    fn fr_82_added_target_stays_below_a_leading_user_comment() {
         let tmp = Tmp::new("fr_82_comment");
-        let mut app = files_popup(&tmp, "# mine\n");
+        let mut app = open_files_popup(&tmp, "# mine\n");
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
-        let expected = format!("# mine\n{EXCLUDE_COMMENT}exclude = [\"a.md\"]\n");
+        let expected = format!("# mine\n{TARGET_COMMENT}target = [\"a.md\"]\n");
         assert_eq!(
             tmp.read(".md-lint.toml").as_deref(),
             Some(config_text(&expected).as_str())
@@ -3331,35 +3411,40 @@ mod tests {
     fn ac_54_fr_78_a_checks_or_unchecks_every_file() {
         let tmp = Tmp::new("ac_54");
         let mut app = files_popup(&tmp, "");
+        // `a` also works on the rows hidden in the collapsed `./` (FR-78, FR-91).
         ch(&mut app, 'a');
-        assert_shows(&app, "[ ] a.md");
-        assert_shows(&app, "[ ] b.md");
-        ch(&mut app, 'j');
+        ch(&mut app, 'l');
+        assert_shows(&app, "[x] a.md");
+        assert_shows(&app, "[x] b.md");
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
-        assert_shows(&app, "[x] b.md");
+        assert_shows(&app, "[ ] a.md");
         ch(&mut app, 'a');
         assert_shows(&app, "[x] a.md");
         assert_shows(&app, "[x] b.md");
+        ch(&mut app, 'a');
+        assert_shows(&app, "[ ] a.md");
+        assert_shows(&app, "[ ] b.md");
         ctrl(&mut app, 's');
-        // Everything checked again: `exclude` is empty, so the key is gone (FR-82).
+        // Everything unchecked: `target` is empty, so the key is gone (FR-82).
         assert_eq!(tmp.read(".md-lint.toml").as_deref(), Some(CONFIG_HEADER));
     }
 
     #[test]
-    fn ac_60_fr_85_space_on_a_pattern_matched_file_changes_nothing() {
+    fn ac_60_fr_85_space_on_a_pattern_selected_file_changes_nothing() {
         let tmp = Tmp::new("ac_60");
-        let config = "exclude = [\"*.md\"]\n";
-        let mut app = files_popup(&tmp, config);
-        assert_shows(&app, "[ ] ./");
-        assert_shows(&app, "[ ] a.md");
-        assert_shows(&app, "[ ] b.md");
+        let config = "target = [\"*.md\"]\n";
+        let mut app = open_files_popup(&tmp, config);
+        assert_shows(&app, "▾ [x] ./");
+        assert_shows(&app, "[x] a.md");
+        assert_shows(&app, "[x] b.md");
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
-        assert_status(&app, "excluded by pattern '*.md'");
-        assert_shows(&app, "[ ] a.md");
+        assert_status(&app, "selected by pattern '*.md'");
+        assert_shows(&app, "[x] a.md");
+        assert!(!unsaved(&app), "{}", tab_bar(&app));
         ctrl(&mut app, 's');
-        // Saving adds the FR-70 header; `exclude` itself is unchanged.
+        // Saving adds the FR-70 header; `target` itself is unchanged.
         assert_eq!(
             tmp.read(".md-lint.toml"),
             Some(format!("{CONFIG_HEADER}{config}"))
@@ -3367,45 +3452,48 @@ mod tests {
     }
 
     #[test]
-    fn fr_85_names_the_first_matching_pattern_entry() {
+    fn fr_85_names_the_first_selecting_pattern_entry() {
         let tmp = Tmp::new("fr_85_first");
-        let config = "exclude = [\"b.md\", \"?.md\", \"*.md\"]\n";
-        let mut app = files_popup(&tmp, config);
+        let config = "target = [\"b.md\", \"?.md\", \"*.md\"]\n";
+        let mut app = open_files_popup(&tmp, config);
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
-        assert_status(&app, "excluded by pattern '?.md'");
-        assert_shows(&app, "[ ] a.md");
+        assert_status(&app, "selected by pattern '?.md'");
+        assert_shows(&app, "[x] a.md");
     }
 
     #[test]
-    fn fr_85_a_leaves_pattern_matched_files_unchanged() {
+    fn fr_85_a_leaves_pattern_selected_files_unchanged() {
         let tmp = Tmp::new("fr_85_a");
-        // `a.md` is matched by a pattern, `b.md` only by a plain entry (FR-77, FR-78).
-        let config = "exclude = [\"a*.md\", \"b.md\"]\n";
-        let mut app = files_popup(&tmp, config);
-        assert_shows(&app, "[ ] a.md");
-        assert_shows(&app, "[ ] b.md");
+        // `a.md` is selected by a pattern, `b.md` only by a plain entry (FR-77, FR-78).
+        let config = "target = [\"a*.md\", \"b.md\"]\n";
+        let mut app = open_files_popup(&tmp, config);
+        assert_shows(&app, "[x] a.md");
+        assert_shows(&app, "[x] b.md");
         ch(&mut app, 'a');
-        assert_shows(&app, "[ ] a.md");
+        assert_shows(&app, "[x] a.md");
+        assert_shows(&app, "[ ] b.md");
+        ctrl(&mut app, 's');
+        assert_eq!(tmp.config(".md-lint.toml").target, ["a*.md"]);
+        // Ignoring `a.md`, some file is unchecked, so the second `a` checks `b.md`.
+        ch(&mut app, 'a');
+        assert_shows(&app, "[x] a.md");
         assert_shows(&app, "[x] b.md");
         ctrl(&mut app, 's');
-        assert_eq!(tmp.config(".md-lint.toml").exclude, ["a*.md"]);
-        // Ignoring `a.md`, every file is checked, so the second `a` unchecks `b.md`.
-        ch(&mut app, 'a');
-        assert_shows(&app, "[ ] a.md");
-        assert_shows(&app, "[ ] b.md");
-        ctrl(&mut app, 's');
-        assert_eq!(tmp.config(".md-lint.toml").exclude, ["a*.md", "b.md"]);
+        assert_eq!(tmp.config(".md-lint.toml").target, ["a*.md", "b.md"]);
     }
 
     /// The TUI started with `files` (each `A_BAD`) and `.md-lint.toml` = `config`, then
-    /// `1`, `f` (AC-63).
+    /// `1`, `f`, `l` (AC-63).
     fn files_popup_with(tmp: &Tmp, files: &[&str], config: &str) -> App {
-        tree_popup(tmp, files, config, &[])
+        let mut app = tree_popup(tmp, files, config, &[]);
+        ch(&mut app, 'l');
+        app
     }
 
     /// The TUI started on `targets` with `files` (each `A_BAD`, parent directories
-    /// created) and `.md-lint.toml` = `config`, then `1`, `f` (AC-64 to AC-72).
+    /// created) and `.md-lint.toml` = `config`, then `1`, `f` (AC-64 to AC-72). Every
+    /// directory row is collapsed (FR-91).
     fn tree_popup(tmp: &Tmp, files: &[&str], config: &str, targets: &[&str]) -> App {
         for file in files {
             if let Some(parent) = Path::new(file).parent() {
@@ -3421,23 +3509,29 @@ mod tests {
     }
 
     /// The rows of the `Files` popup, top to bottom, without the popup border and without
-    /// the selection-marker column: whatever stands before the `[` of the first row, which
-    /// is never indented (FR-74), is cut from every row. Indentation is kept.
+    /// the selection-marker column: whatever stands before the first `▸`, `▾` or `[` of the
+    /// first row, which is never indented (FR-74), is cut from every row. Indentation and
+    /// fold markers (FR-91) are kept.
     #[track_caller]
     fn file_rows(app: &App) -> Vec<String> {
         let lines: Vec<Vec<char>> = screen(app).iter().map(|l| l.chars().collect()).collect();
         let (top, left) = files_corner(&lines).expect("no Files popup on the screen");
-        let rows: Vec<String> = lines[top + 1..]
+        let rows: Vec<Vec<char>> = lines[top + 1..]
             .iter()
             .take_while(|line| line.get(left) == Some(&'│'))
             .map(|line| {
                 let inner = line[left + 1..].iter().take_while(|c| **c != '│');
-                inner.collect::<String>().trim_end().to_string()
+                let row: String = inner.collect();
+                row.trim_end().chars().collect()
             })
             .collect();
-        let marker = rows.first().and_then(|row| row.find('[')).unwrap_or(0);
+        let starts = |c: &char| matches!(c, '▸' | '▾' | '[');
+        let marker = rows
+            .first()
+            .and_then(|row| row.iter().position(starts))
+            .unwrap_or(0);
         rows.iter()
-            .map(|row| row.chars().skip(marker).collect())
+            .map(|row| row.iter().skip(marker).collect())
             .collect()
     }
 
@@ -3451,39 +3545,56 @@ mod tests {
             .find_map(|(row, line)| corner(line).map(|left| (row, left)))
     }
 
-    /// True when the saved `.md-lint.toml`, read as TOML, has an `exclude` key.
-    fn has_exclude_key(tmp: &Tmp) -> bool {
+    /// True when the saved `.md-lint.toml`, read as TOML, has a `target` key.
+    fn has_target_key(tmp: &Tmp) -> bool {
         let text = tmp.read(".md-lint.toml").expect("no .md-lint.toml");
-        text.parse::<toml::Table>().unwrap().contains_key("exclude")
+        text.parse::<toml::Table>().unwrap().contains_key("target")
+    }
+
+    /// Asserts that the file row of `name`, without its indentation, starts with `start`
+    /// (AC-63: "starts with ... after their indentation").
+    #[track_caller]
+    fn file_row_starts_with(app: &App, name: &str, start: &str) {
+        let rows = file_rows(app);
+        let row = rows
+            .iter()
+            .map(|row| row.trim_start())
+            .find(|row| row.ends_with(&format!("] {name}")))
+            .unwrap_or_else(|| panic!("no file row {name:?}: {rows:?}"));
+        assert!(
+            row.starts_with(start),
+            "{row:?} does not start with {start:?}"
+        );
     }
 
     #[test]
-    fn ac_63_fr_77_unchecking_escapes_glob_characters_and_checking_removes_them() {
+    fn ac_63_fr_77_checking_escapes_glob_characters_and_unchecking_removes_them() {
         let tmp = Tmp::new("ac_63");
         let mut app = files_popup_with(&tmp, &["a[b.md", "[x].md"], "");
-        assert!(row_of(&app, "[x] [x].md") < row_of(&app, "[x] a[b.md"));
+        assert!(row_of(&app, "[ ] [x].md") < row_of(&app, "[ ] a[b.md"));
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
-        assert_shows(&app, "[ ] [x].md");
-        assert_shows(&app, "[ ] a[b.md");
+        file_row_starts_with(&app, "[x].md", "[x]");
+        file_row_starts_with(&app, "a[b.md", "[x]");
         assert_eq!(
-            tmp.config(".md-lint.toml").exclude,
+            tmp.config(".md-lint.toml").target,
             [r"\[x\].md", r"a\[b.md"]
         );
         let mut app = tmp.app(&[]);
         ch(&mut app, '1');
         ch(&mut app, 'f');
+        ch(&mut app, 'l');
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
-        assert_shows(&app, "[x] [x].md");
-        assert_shows(&app, "[x] a[b.md");
-        assert!(!has_exclude_key(&tmp), "{:?}", tmp.read(".md-lint.toml"));
+        file_row_starts_with(&app, "[x].md", "[ ]");
+        file_row_starts_with(&app, "a[b.md", "[ ]");
+        assert!(!has_target_key(&tmp), "{:?}", tmp.read(".md-lint.toml"));
     }
 
     // Unix-only: Windows forbids `*`, `?` and `\` in file names.
@@ -3495,61 +3606,64 @@ mod tests {
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
-        assert_eq!(tmp.config(".md-lint.toml").exclude, [r"a\*\?\{\}\\b.md"]);
+        assert_eq!(tmp.config(".md-lint.toml").target, [r"a\*\?\{\}\\b.md"]);
     }
 
     #[test]
-    fn fr_77_escaped_entry_matches_only_that_file() {
+    fn fr_77_escaped_entry_selects_only_that_file() {
         let tmp = Tmp::new("fr_77_only");
         // Unescaped, `[x].md` would be a glob matching `x.md`, not `[x].md`.
         let mut app = files_popup_with(&tmp, &["[x].md", "x.md"], "");
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
-        assert_shows(&app, "[ ] [x].md");
-        assert_shows(&app, "[x] x.md");
+        file_row_starts_with(&app, "[x].md", "[x]");
+        file_row_starts_with(&app, "x.md", "[ ]");
         ctrl(&mut app, 's');
         let config = tmp.config(".md-lint.toml");
-        assert!(config.excludes("./[x].md"));
-        assert!(!config.excludes("./x.md"));
+        assert!(config.selects("./[x].md"));
+        assert!(!config.selects("./x.md"));
     }
 
     #[test]
-    fn fr_77_checking_also_removes_a_plain_entry_equal_to_the_path() {
+    fn fr_77_unchecking_also_removes_a_plain_entry_equal_to_the_path() {
         let tmp = Tmp::new("fr_77_plain");
-        let config = r#"exclude = ['\[x\].md', '[x].md', './[x].md', 'gone.md']"#;
+        let config = r#"target = ['\[x\].md', '[x].md', './[x].md', 'gone.md']"#;
         let mut app = files_popup_with(&tmp, &["[x].md"], &format!("{config}\n"));
-        assert_shows(&app, "[ ] [x].md");
+        file_row_starts_with(&app, "[x].md", "[x]");
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
-        assert_shows(&app, "[x] [x].md");
+        file_row_starts_with(&app, "[x].md", "[ ]");
         ctrl(&mut app, 's');
-        assert_eq!(tmp.config(".md-lint.toml").exclude, ["gone.md"]);
+        assert_eq!(tmp.config(".md-lint.toml").target, ["gone.md"]);
     }
 
     #[test]
     fn fr_85_escaped_own_entry_is_not_a_pattern() {
         let tmp = Tmp::new("fr_85_own");
-        let config = "exclude = ['\\[x\\].md', './a\\[b.md']\n";
+        let config = "target = ['\\[x\\].md', './a\\[b.md']\n";
         let mut app = files_popup_with(&tmp, &["[x].md", "a[b.md"], config);
-        assert_shows(&app, "[ ] [x].md");
+        file_row_starts_with(&app, "[x].md", "[x]");
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
         assert!(
-            !status(&app).contains("excluded by pattern"),
+            !status(&app).contains("selected by pattern"),
             "{}",
             status(&app)
         );
-        assert_shows(&app, "[x] [x].md");
-        // `a` treats the `./`-prefixed own entry of `a[b.md` the same way (FR-78).
+        file_row_starts_with(&app, "[x].md", "[ ]");
+        // `a` checks `[x].md` again; the next `a` treats the `./`-prefixed own entry of
+        // `a[b.md` as its own entry too (FR-78).
+        ch(&mut app, 'a');
+        file_row_starts_with(&app, "[x].md", "[x]");
         ch(&mut app, 'a');
         assert!(
-            !status(&app).contains("excluded by pattern"),
+            !status(&app).contains("selected by pattern"),
             "{}",
             status(&app)
         );
-        assert_shows(&app, "[x] a[b.md");
+        file_row_starts_with(&app, "a[b.md", "[ ]");
         ctrl(&mut app, 's');
-        assert!(!has_exclude_key(&tmp), "{:?}", tmp.read(".md-lint.toml"));
+        assert!(!has_target_key(&tmp), "{:?}", tmp.read(".md-lint.toml"));
     }
 
     #[test]
@@ -3558,7 +3672,7 @@ mod tests {
         let mut app = files_popup(&tmp, "");
         ch(&mut app, 'a');
         ctrl(&mut app, 's');
-        assert_eq!(tmp.config(".md-lint.toml").exclude, ["a.md", "b.md"]);
+        assert_eq!(tmp.config(".md-lint.toml").target, ["a.md", "b.md"]);
     }
 
     #[test]
@@ -3572,7 +3686,8 @@ mod tests {
         press(&mut app, KeyCode::Esc);
         tmp.write("c.md", "# C\n");
         ch(&mut app, 'f');
-        assert_eq!(file_rows(&app), ["[x] ./", "  [x] c.md"]);
+        ch(&mut app, 'l');
+        assert_eq!(file_rows(&app), ["▾ [ ] ./", "  [ ] c.md"]);
         assert!(!shows(&app, "No files."));
     }
 
@@ -3638,24 +3753,23 @@ mod tests {
         ch(&mut app, 'f');
         // The `Targets:` title still names `missing.md`; only its file line is absent.
         assert!(!shows(&app, "] missing.md"));
-        assert!(row_of(&app, "[x] b.txt") < row_of(&app, "[x] a.md"));
+        assert_eq!(file_rows(&app), ["[ ] b.txt", "[ ] a.md"]);
         assert!(!shows(&app, "No files."));
     }
 
     #[test]
-    fn fr_74_files_excluded_by_the_loaded_config_are_unchecked() {
+    fn fr_74_files_selected_by_the_loaded_config_are_checked() {
         let tmp = Tmp::new("fr_74_loaded");
-        tmp.write("a.md", A_BAD);
-        tmp.write(".md-lint.toml", "exclude = [\"a.md\"]\n");
-        let mut app = tmp.app(&["./a.md", "a.md"]);
+        tmp.write("a.md", A_BAD).write("b.md", A_BAD);
+        tmp.write(".md-lint.toml", "target = [\"a.md\"]\n");
+        let mut app = tmp.app(&["./a.md", "a.md", "b.md"]);
         ch(&mut app, '1');
         ch(&mut app, 'f');
-        assert_shows(&app, "[ ] ./a.md");
-        assert_shows(&app, "[ ] a.md");
+        assert_eq!(file_rows(&app), ["[x] ./a.md", "[x] a.md", "[ ] b.md"]);
     }
 
     #[test]
-    fn fr_76_moves_select_and_scroll_the_file_list() {
+    fn fr_76_fr_91_moves_select_and_scroll_the_shown_rows() {
         let tmp = Tmp::new("fr_76");
         for i in 0..30 {
             tmp.write(&format!("f{i:02}.md"), "# A\n");
@@ -3664,15 +3778,22 @@ mod tests {
         let mut app = tmp.app(&[]);
         ch(&mut app, '1');
         ch(&mut app, 'f');
+        // Collapsed, `./` is the only shown row, so moves stay on it (FR-76, FR-91).
+        for key in [KeyCode::Char('j'), KeyCode::Char('G'), KeyCode::End] {
+            press(&mut app, key);
+            assert_selected(&app, "▸ [ ] ./");
+        }
+        ch(&mut app, 'l');
         // Row 0 is the directory row `./` (FR-86); the 30 files follow it.
-        assert_selected(&app, "[x] ./");
+        ch(&mut app, 'g');
+        assert_selected(&app, "▾ [ ] ./");
         ch(&mut app, 'j');
         assert_selected(&app, "f00.md");
         press(&mut app, KeyCode::Down);
         assert_selected(&app, "f01.md");
         ch(&mut app, 'k');
         press(&mut app, KeyCode::Up);
-        assert_selected(&app, "[x] ./");
+        assert_selected(&app, "[ ] ./");
         ctrl(&mut app, 'd');
         assert_selected(&app, "f09.md");
         ch(&mut app, 'G');
@@ -3682,22 +3803,22 @@ mod tests {
         ctrl(&mut app, 'u');
         assert_selected(&app, "f19.md");
         ch(&mut app, 'g');
-        assert_selected(&app, "[x] ./");
+        assert_selected(&app, "[ ] ./");
         press(&mut app, KeyCode::End);
         assert_selected(&app, "f29.md");
         press(&mut app, KeyCode::Home);
-        assert_selected(&app, "[x] ./");
+        assert_selected(&app, "[ ] ./");
         ctrl(&mut app, 'u');
-        assert_selected(&app, "[x] ./");
+        assert_selected(&app, "[ ] ./");
         // Space toggles the selected file, not the first one.
         press(&mut app, KeyCode::End);
         press(&mut app, KeyCode::Char(' '));
-        assert_shows(&app, "[ ] f29.md");
-        assert_shows(&app, "[x] f28.md");
+        assert_shows(&app, "[x] f29.md");
+        assert_shows(&app, "[ ] f28.md");
     }
 
-    /// `a.md`, `.docs/b.md`, `.git/c.md` and `.hidden.md` (`A_BAD`) on an empty
-    /// `.md-lint.toml`, then `1`, `f` (AC-59).
+    /// `a.md`, `.docs/b.md`, `.git/c.md` and `.hidden.md` (`A_BAD`) on `.md-lint.toml` =
+    /// [`TARGET_ALL`], then `1`, `f` (AC-59).
     fn dot_dir_files_popup(tmp: &Tmp) -> App {
         std::fs::create_dir_all(tmp.0.join(".docs")).unwrap();
         std::fs::create_dir_all(tmp.0.join(".git")).unwrap();
@@ -3705,7 +3826,7 @@ mod tests {
             .write(".docs/b.md", A_BAD)
             .write(".git/c.md", A_BAD)
             .write(".hidden.md", A_BAD);
-        let mut app = tmp.empty_app(&[]);
+        let mut app = tmp.target_app(&[]);
         ch(&mut app, '1');
         ch(&mut app, 'f');
         app
@@ -3714,10 +3835,13 @@ mod tests {
     #[test]
     fn ac_59_fr_83_fr_74_files_popup_lists_files_in_dot_directories() {
         let tmp = Tmp::new("ac_59_popup");
-        let app = dot_dir_files_popup(&tmp);
+        let mut app = dot_dir_files_popup(&tmp);
+        for key in ['l', 'j', 'l'] {
+            ch(&mut app, key);
+        }
         assert_eq!(
             file_rows(&app),
-            ["[x] ./", "  [x] .docs/", "    [x] b.md", "  [x] a.md"]
+            ["▾ [x] ./", "  ▾ [x] .docs/", "    [x] b.md", "  [x] a.md"]
         );
         for hidden in [".hidden.md", ".git", "c.md"] {
             assert!(!shows(&app, hidden), "{}", screen(&app).join("\n"));
@@ -3728,6 +3852,9 @@ mod tests {
     async fn ac_59_fr_83_fr_81_run_lints_files_in_dot_directories() {
         let tmp = Tmp::new("ac_59_run");
         let mut app = dot_dir_files_popup(&tmp);
+        for key in ['l', 'j', 'l'] {
+            ch(&mut app, key);
+        }
         press(&mut app, KeyCode::Esc);
         ch(&mut app, 'r');
         finish_run(&mut app);
@@ -3745,57 +3872,138 @@ mod tests {
     /// The files of AC-64.
     const TREE: [&str; 3] = ["a.md", "docs/b.md", "docs/sub/c.md"];
 
-    /// The saved `exclude` value of `.md-lint.toml`.
-    fn saved_exclude(tmp: &Tmp) -> Vec<String> {
-        tmp.config(".md-lint.toml").exclude
+    /// The saved `target` value of `.md-lint.toml`.
+    fn saved_target(tmp: &Tmp) -> Vec<String> {
+        tmp.config(".md-lint.toml").target
+    }
+
+    /// Sends `keys` as characters.
+    fn keys(app: &mut App, keys: &str) {
+        keys.chars().for_each(|c| ch(app, c));
+    }
+
+    /// The keys of AC-64 after `1`, `f`: they expand `./`, `docs/` and `sub/` of [`TREE`]
+    /// and leave `sub/` (row 4) selected.
+    const EXPAND_TREE: &str = "ljjljjl";
+
+    /// The rows of AC-64 with every directory expanded, each row `[x]`.
+    const TREE_ALL_CHECKED: [&str; 6] = [
+        "▾ [x] ./",
+        "  [x] a.md",
+        "  ▾ [x] docs/",
+        "    [x] b.md",
+        "    ▾ [x] sub/",
+        "      [x] c.md",
+    ];
+
+    /// AC-64: [`TREE`] on `.md-lint.toml` = [`TARGET_ALL`], then `1`, `f`.
+    fn ac_64_popup(tmp: &Tmp) -> App {
+        tree_popup(tmp, &TREE, TARGET_ALL, &[])
     }
 
     #[test]
-    fn ac_64_fr_74_fr_86_popup_shows_the_directory_tree() {
+    fn ac_64_fr_74_fr_86_fr_91_fr_92_popup_shows_the_directory_tree() {
         let tmp = Tmp::new("ac_64");
-        let app = tree_popup(&tmp, &TREE, "", &[]);
-        assert_eq!(
-            file_rows(&app),
-            [
-                "[x] ./",
-                "  [x] a.md",
-                "  [x] docs/",
-                "    [x] b.md",
-                "    [x] sub/",
-                "      [x] c.md"
-            ]
-        );
+        let mut app = ac_64_popup(&tmp);
+        assert_shows(&app, "▸ [x] ./");
+        assert!(!shows(&app, "a.md"), "{}", screen(&app).join("\n"));
+        assert_eq!(file_rows(&app), ["▸ [x] ./"]);
+        keys(&mut app, EXPAND_TREE);
+        assert_eq!(file_rows(&app), TREE_ALL_CHECKED);
+        assert_selected(&app, "sub/");
+    }
+
+    #[test]
+    fn ac_79_fr_92_fr_93_fold_keys_expand_and_collapse_directory_rows() {
+        let tmp = Tmp::new("ac_79");
+        let mut app = ac_64_popup(&tmp);
+        keys(&mut app, EXPAND_TREE);
+        ch(&mut app, 'h');
+        assert_shows(&app, "    ▸ [x] sub/");
+        assert!(!shows(&app, "c.md"), "{}", screen(&app).join("\n"));
+        keys(&mut app, "kkh");
+        assert_shows(&app, "  ▸ [x] docs/");
+        assert!(!shows(&app, "b.md"), "{}", screen(&app).join("\n"));
+        // `h` on a file row does nothing (FR-93).
+        keys(&mut app, "kh");
+        assert_shows(&app, "  [x] a.md");
+        assert_shows(&app, "  ▸ [x] docs/");
+        ch(&mut app, 'j');
+        press(&mut app, KeyCode::Enter);
+        assert_shows(&app, "  ▾ [x] docs/");
+        assert_shows(&app, "    [x] b.md");
+        press(&mut app, KeyCode::Left);
+        assert_shows(&app, "  ▸ [x] docs/");
+        press(&mut app, KeyCode::Right);
+        assert_shows(&app, "  ▾ [x] docs/");
+    }
+
+    #[test]
+    fn fr_92_fr_93_fold_keys_on_rows_they_do_not_apply_to_do_nothing() {
+        let tmp = Tmp::new("fr_92_noop");
+        let mut app = ac_64_popup(&tmp);
+        // `h` and `Left` on a collapsed directory row do nothing.
+        ch(&mut app, 'h');
+        press(&mut app, KeyCode::Left);
+        assert_eq!(file_rows(&app), ["▸ [x] ./"]);
+        // `l`, `Right` and `Enter` on an expanded directory row do nothing.
+        ch(&mut app, 'l');
+        let expanded = file_rows(&app);
+        assert_eq!(expanded, ["▾ [x] ./", "  [x] a.md", "  ▸ [x] docs/"]);
+        ch(&mut app, 'l');
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(file_rows(&app), expanded);
+        // `l`, `Right` and `Enter` on a file row do nothing.
+        ch(&mut app, 'j');
+        ch(&mut app, 'l');
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(file_rows(&app), expanded);
+        assert_selected(&app, "a.md");
+        assert!(!unsaved(&app), "{}", tab_bar(&app));
+    }
+
+    #[test]
+    fn ac_80_fr_91_fr_75_every_directory_row_is_collapsed_when_the_popup_opens() {
+        let tmp = Tmp::new("ac_80");
+        let mut app = ac_64_popup(&tmp);
+        keys(&mut app, EXPAND_TREE);
+        press(&mut app, KeyCode::Esc);
+        ch(&mut app, 'f');
+        assert_shows(&app, "▸ [x] ./");
+        assert!(!shows(&app, "a.md"), "{}", screen(&app).join("\n"));
+        assert_eq!(file_rows(&app), ["▸ [x] ./"]);
     }
 
     #[test]
     fn ac_65_fr_87_fr_86_fr_82_fr_85_fr_9_space_toggles_a_directory() {
         let tmp = Tmp::new("ac_65");
         let mut app = tree_popup(&tmp, &TREE, "", &[]);
-        ch(&mut app, 'j');
-        ch(&mut app, 'j');
-        press(&mut app, KeyCode::Char(' '));
+        keys(&mut app, EXPAND_TREE);
+        keys(&mut app, "kk ");
         assert_eq!(
             file_rows(&app),
             [
-                "[x] ./",
-                "  [x] a.md",
-                "  [ ] docs/",
-                "    [ ] b.md",
-                "    [ ] sub/",
-                "      [ ] c.md"
+                "▾ [x] ./",
+                "  [ ] a.md",
+                "  ▾ [x] docs/",
+                "    [x] b.md",
+                "    ▾ [x] sub/",
+                "      [x] c.md"
             ]
         );
         assert!(tab_bar(&app).ends_with(" *"), "{:?}", tab_bar(&app));
         ctrl(&mut app, 's');
         assert_eq!(
             tmp.read(".md-lint.toml").as_deref(),
-            Some(config_text(&format!("{EXCLUDE_COMMENT}exclude = [\"docs/**\"]\n")).as_str())
+            Some(config_text(&format!("{TARGET_COMMENT}target = [\"docs/**\"]\n")).as_str())
         );
-        // A file inside the excluded directory is matched by the directory's entry (FR-85).
+        // A file inside the selected directory is selected by the directory's entry (FR-85).
         ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
-        assert_status(&app, "excluded by pattern 'docs/**'");
-        assert_shows(&app, "[ ] b.md");
+        assert_status(&app, "selected by pattern 'docs/**'");
+        assert_shows(&app, "[x] b.md");
         assert!(!unsaved(&app), "{}", tab_bar(&app));
         ch(&mut app, 'k');
         press(&mut app, KeyCode::Char(' '));
@@ -3803,72 +4011,71 @@ mod tests {
         assert_eq!(
             file_rows(&app),
             [
-                "[x] ./",
-                "  [x] a.md",
-                "  [x] docs/",
-                "    [x] b.md",
-                "    [x] sub/",
-                "      [x] c.md"
+                "▾ [ ] ./",
+                "  [ ] a.md",
+                "  ▾ [ ] docs/",
+                "    [ ] b.md",
+                "    ▾ [ ] sub/",
+                "      [ ] c.md"
             ]
         );
-        assert!(!has_exclude_key(&tmp), "{:?}", tmp.read(".md-lint.toml"));
+        assert!(!has_target_key(&tmp), "{:?}", tmp.read(".md-lint.toml"));
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn ac_66_fr_87_fr_81_run_skips_an_excluded_directory() {
+    async fn ac_66_fr_87_fr_81_run_lints_a_selected_directory() {
         let tmp = Tmp::new("ac_66");
         let mut app = tree_popup(&tmp, &TREE, "", &[]);
-        ch(&mut app, 'j');
-        ch(&mut app, 'j');
-        press(&mut app, KeyCode::Char(' '));
+        keys(&mut app, "ljj ");
         press(&mut app, KeyCode::Esc);
         ch(&mut app, 'r');
         finish_run(&mut app);
-        assert_eq!(summary(&app), "1 errors, 1 warnings in 1 files");
+        assert_eq!(summary(&app), "2 errors, 2 warnings in 2 files");
         ctrl(&mut app, 's');
         // The plain run on this saved file is in `tests/tui.rs`.
-        assert_eq!(saved_exclude(&tmp), ["docs/**"]);
+        assert_eq!(saved_target(&tmp), ["docs/**"]);
     }
 
     #[test]
-    fn ac_67_fr_87_space_on_the_dot_target_excludes_everything() {
+    fn ac_67_fr_87_space_on_the_dot_target_selects_everything() {
         let tmp = Tmp::new("ac_67");
         let mut app = tree_popup(&tmp, &["a.md"], "", &[]);
         press(&mut app, KeyCode::Char(' '));
-        assert_eq!(file_rows(&app), ["[ ] ./", "  [ ] a.md"]);
+        assert_eq!(file_rows(&app), ["▸ [x] ./"]);
+        ch(&mut app, 'l');
+        assert_eq!(file_rows(&app), ["▾ [x] ./", "  [x] a.md"]);
         ctrl(&mut app, 's');
-        assert_eq!(saved_exclude(&tmp), ["**"]);
+        assert_eq!(saved_target(&tmp), ["**"]);
     }
 
     #[test]
-    fn ac_68_fr_87_space_on_an_unchecked_directory_removes_the_file_entries() {
+    fn ac_68_fr_87_space_on_a_checked_directory_removes_the_file_entries() {
         let tmp = Tmp::new("ac_68");
-        let config = "exclude = [\"docs/b.md\", \"docs/c.md\"]\n";
+        let config = "target = [\"docs/b.md\", \"docs/c.md\"]\n";
         let mut app = tree_popup(&tmp, &["docs/b.md", "docs/c.md"], config, &[]);
+        keys(&mut app, "ljl");
         assert_eq!(
             file_rows(&app),
-            ["[ ] ./", "  [ ] docs/", "    [ ] b.md", "    [ ] c.md"]
+            ["▾ [x] ./", "  ▾ [x] docs/", "    [x] b.md", "    [x] c.md"]
         );
-        ch(&mut app, 'j');
         press(&mut app, KeyCode::Char(' '));
         assert!(unsaved(&app), "{}", tab_bar(&app));
         ctrl(&mut app, 's');
         assert_eq!(
             file_rows(&app),
-            ["[x] ./", "  [x] docs/", "    [x] b.md", "    [x] c.md"]
+            ["▾ [ ] ./", "  ▾ [ ] docs/", "    [ ] b.md", "    [ ] c.md"]
         );
-        assert!(!has_exclude_key(&tmp), "{:?}", tmp.read(".md-lint.toml"));
+        assert!(!has_target_key(&tmp), "{:?}", tmp.read(".md-lint.toml"));
     }
 
     #[test]
-    fn ac_69_fr_87_directory_excluded_only_by_a_pattern_stays_unchanged() {
+    fn ac_69_fr_87_directory_selected_only_by_a_pattern_stays_unchanged() {
         let tmp = Tmp::new("ac_69");
-        let config = "exclude = [\"*/*.md\"]\n";
+        let config = "target = [\"*/*.md\"]\n";
         let mut app = tree_popup(&tmp, &["docs/b.md"], config, &[]);
-        ch(&mut app, 'j');
-        press(&mut app, KeyCode::Char(' '));
-        assert_status(&app, "excluded by pattern '*/*.md'");
-        assert_shows(&app, "[ ] docs/");
+        keys(&mut app, "lj ");
+        assert_status(&app, "selected by pattern '*/*.md'");
+        assert_shows(&app, "[x] docs/");
         assert!(!unsaved(&app), "{}", tab_bar(&app));
         ctrl(&mut app, 's');
         assert_eq!(
@@ -3878,75 +4085,79 @@ mod tests {
     }
 
     #[test]
-    fn ac_70_fr_78_fr_85_a_removes_directory_entries_and_adds_none() {
+    fn ac_70_fr_78_fr_85_a_keeps_directory_entries_when_checking_and_removes_them_when_unchecking()
+    {
         let tmp = Tmp::new("ac_70");
-        let config = "exclude = [\"docs/**\"]\n";
+        let config = "target = [\"docs/**\"]\n";
         let mut app = tree_popup(&tmp, &["a.md", "docs/b.md"], config, &[]);
-        ch(&mut app, 'a');
+        keys(&mut app, "aljjl");
         assert_eq!(
             file_rows(&app),
-            ["[x] ./", "  [x] a.md", "  [x] docs/", "    [x] b.md"]
+            ["▾ [x] ./", "  [x] a.md", "  ▾ [x] docs/", "    [x] b.md"]
         );
         ctrl(&mut app, 's');
-        assert!(!has_exclude_key(&tmp), "{:?}", tmp.read(".md-lint.toml"));
+        assert_eq!(saved_target(&tmp), ["docs/**", "a.md"]);
         ch(&mut app, 'a');
         ctrl(&mut app, 's');
         assert_eq!(
             file_rows(&app),
-            ["[ ] ./", "  [ ] a.md", "  [ ] docs/", "    [ ] b.md"]
+            ["▾ [ ] ./", "  [ ] a.md", "  ▾ [ ] docs/", "    [ ] b.md"]
         );
-        assert_eq!(saved_exclude(&tmp), ["a.md", "docs/b.md"]);
+        assert!(!has_target_key(&tmp), "{:?}", tmp.read(".md-lint.toml"));
     }
 
     #[test]
     fn ac_71_fr_74_fr_86_fr_87_file_and_directory_targets() {
         let tmp = Tmp::new("ac_71");
         let mut app = tree_popup(&tmp, &["a.md", "docs/b.md"], "", &["a.md", "docs"]);
-        assert_eq!(file_rows(&app), ["[x] a.md", "[x] docs/", "  [x] b.md"]);
-        ch(&mut app, 'j');
+        assert_eq!(file_rows(&app), ["[ ] a.md", "▸ [ ] docs/"]);
+        keys(&mut app, "jl");
+        assert_eq!(file_rows(&app), ["[ ] a.md", "▾ [ ] docs/", "  [ ] b.md"]);
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
-        assert_eq!(saved_exclude(&tmp), ["docs/**"]);
+        assert_eq!(saved_target(&tmp), ["docs/**"]);
     }
 
     #[test]
     fn ac_72_fr_87_directory_entry_escapes_glob_characters() {
         let tmp = Tmp::new("ac_72");
         let mut app = tree_popup(&tmp, &["d[1]/a.md"], "", &[]);
-        ch(&mut app, 'j');
-        press(&mut app, KeyCode::Char(' '));
+        keys(&mut app, "lj ");
         ctrl(&mut app, 's');
-        assert_shows(&app, "[ ] d[1]/");
-        assert_shows(&app, "[ ] a.md");
+        assert_shows(&app, "[x] d[1]/");
         // The plain run on this entry is in `tests/tui.rs`.
-        assert_eq!(saved_exclude(&tmp), [r"d\[1\]/**"]);
+        assert_eq!(saved_target(&tmp), [r"d\[1\]/**"]);
     }
 
     #[test]
     fn fr_86_target_ending_with_a_slash_gets_no_second_slash() {
         let tmp = Tmp::new("fr_86_slash");
         let mut app = tree_popup(&tmp, &["docs/b.md"], "", &["docs/"]);
-        assert_eq!(file_rows(&app), ["[x] docs/", "  [x] b.md"]);
+        assert_eq!(file_rows(&app), ["▸ [ ] docs/"]);
+        ch(&mut app, 'l');
+        assert_eq!(file_rows(&app), ["▾ [ ] docs/", "  [ ] b.md"]);
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
-        assert_eq!(saved_exclude(&tmp), ["docs/**"]);
+        assert_eq!(saved_target(&tmp), ["docs/**"]);
     }
 
     #[test]
     fn fr_86_fr_87_dot_slash_target_is_named_as_given_and_its_entry_has_no_dot_slash() {
         let tmp = Tmp::new("fr_86_dot_slash");
         let mut app = tree_popup(&tmp, &["docs/b.md"], "", &["./docs"]);
-        assert_eq!(file_rows(&app), ["[x] ./docs/", "  [x] b.md"]);
+        ch(&mut app, 'l');
+        assert_eq!(file_rows(&app), ["▾ [ ] ./docs/", "  [ ] b.md"]);
         press(&mut app, KeyCode::Char(' '));
         ctrl(&mut app, 's');
-        assert_eq!(saved_exclude(&tmp), ["docs/**"]);
+        assert_eq!(saved_target(&tmp), ["docs/**"]);
     }
 
     #[test]
     fn fr_86_directory_without_a_file_row_has_no_row() {
         let tmp = Tmp::new("fr_86_empty");
         let mut app = tree_popup(&tmp, &["a.md", "notes/x.txt"], "", &[]);
-        assert_eq!(file_rows(&app), ["[x] ./", "  [x] a.md"]);
+        ch(&mut app, 'l');
+        assert_eq!(file_rows(&app), ["▾ [ ] ./", "  [ ] a.md"]);
         // A directory target without a file row has no row either (FR-74: `No files.`).
         press(&mut app, KeyCode::Esc);
         std::fs::remove_file(tmp.0.join("a.md")).unwrap();
@@ -3959,66 +4170,66 @@ mod tests {
     fn fr_87_space_on_a_nested_directory_appends_its_entry() {
         let tmp = Tmp::new("fr_87_nested");
         let mut app = tree_popup(&tmp, &TREE, "", &[]);
-        (0..4).for_each(|_| ch(&mut app, 'j'));
-        assert_selected(&app, "[x] sub/");
+        keys(&mut app, EXPAND_TREE);
+        assert_selected(&app, "[ ] sub/");
         press(&mut app, KeyCode::Char(' '));
         assert_eq!(
             file_rows(&app),
             [
-                "[x] ./",
-                "  [x] a.md",
-                "  [x] docs/",
-                "    [x] b.md",
-                "    [ ] sub/",
-                "      [ ] c.md"
+                "▾ [x] ./",
+                "  [ ] a.md",
+                "  ▾ [x] docs/",
+                "    [ ] b.md",
+                "    ▾ [x] sub/",
+                "      [x] c.md"
             ]
         );
         ctrl(&mut app, 's');
-        assert_eq!(saved_exclude(&tmp), ["docs/sub/**"]);
+        assert_eq!(saved_target(&tmp), ["docs/sub/**"]);
     }
 
     #[test]
     fn fr_87_fr_80_space_removes_every_spelling_of_the_directory_entry() {
         let tmp = Tmp::new("fr_87_spellings");
-        let config = "exclude = [\"./docs/**\", \"gone/**\", \"docs/**\"]\n";
+        let config = "target = [\"./docs/**\", \"gone/**\", \"docs/**\"]\n";
         let mut app = tree_popup(&tmp, &["a.md", "docs/b.md"], config, &[]);
-        assert_shows(&app, "[ ] docs/");
-        ch(&mut app, 'j');
-        ch(&mut app, 'j');
-        press(&mut app, KeyCode::Char(' '));
+        keys(&mut app, "ljjl");
         assert_shows(&app, "[x] docs/");
-        assert_shows(&app, "[x] b.md");
+        press(&mut app, KeyCode::Char(' '));
+        assert_shows(&app, "[ ] docs/");
+        assert_shows(&app, "[ ] b.md");
         ctrl(&mut app, 's');
-        assert_eq!(saved_exclude(&tmp), ["gone/**"]);
+        assert_eq!(saved_target(&tmp), ["gone/**"]);
     }
 
     #[test]
-    fn fr_87_space_on_an_unchecked_directory_removes_the_entries_of_inner_directories() {
+    fn fr_87_space_on_a_checked_directory_removes_the_entries_of_inner_directories() {
         let tmp = Tmp::new("fr_87_inner");
-        let config = "exclude = [\"docs/sub/**\", \"docs/b.md\"]\n";
+        let config = "target = [\"docs/sub/**\", \"docs/b.md\"]\n";
         let mut app = tree_popup(&tmp, &TREE, config, &[]);
-        assert_shows(&app, "[x] ./");
+        keys(&mut app, EXPAND_TREE);
+        assert_shows(&app, "▾ [x] ./");
+        assert_shows(&app, "[ ] a.md");
+        assert_shows(&app, "▾ [x] docs/");
+        keys(&mut app, "kk ");
         assert_shows(&app, "[ ] docs/");
-        ch(&mut app, 'j');
-        ch(&mut app, 'j');
-        press(&mut app, KeyCode::Char(' '));
-        assert_shows(&app, "[x] docs/");
-        assert_shows(&app, "[x] sub/");
-        assert_shows(&app, "[x] c.md");
+        assert_shows(&app, "[ ] sub/");
+        assert_shows(&app, "[ ] c.md");
         ctrl(&mut app, 's');
-        assert!(!has_exclude_key(&tmp), "{:?}", tmp.read(".md-lint.toml"));
+        assert!(!has_target_key(&tmp), "{:?}", tmp.read(".md-lint.toml"));
     }
 
     #[test]
     fn fr_78_a_removes_the_entry_of_the_dot_target() {
         let tmp = Tmp::new("fr_78_dot");
-        let mut app = tree_popup(&tmp, &["a.md", "docs/b.md"], "exclude = [\"**\"]\n", &[]);
-        assert_shows(&app, "[ ] ./");
+        let mut app = tree_popup(&tmp, &["a.md", "docs/b.md"], TARGET_ALL, &[]);
+        assert_shows(&app, "▸ [x] ./");
         ch(&mut app, 'a');
-        assert_shows(&app, "[x] ./");
-        assert_shows(&app, "[x] b.md");
+        assert_shows(&app, "▸ [ ] ./");
+        keys(&mut app, "ljjl");
+        assert_shows(&app, "[ ] b.md");
         ctrl(&mut app, 's');
-        assert!(!has_exclude_key(&tmp), "{:?}", tmp.read(".md-lint.toml"));
+        assert!(!has_target_key(&tmp), "{:?}", tmp.read(".md-lint.toml"));
     }
 
     // --- Fixing files (FR-88 to FR-90) ---
@@ -4036,7 +4247,7 @@ mod tests {
     #[test]
     fn ac_73_fr_88_fr_46_f_opens_the_fix_prompt_and_n_or_esc_closes_it() {
         let tmp = Tmp::new("ac_73");
-        let mut app = fix_app(&tmp, "");
+        let mut app = fix_app(&tmp, TARGET_ALL);
         for close in [KeyCode::Char('n'), KeyCode::Esc] {
             ch(&mut app, 'F');
             assert_shows(&app, "Confirm");
@@ -4055,7 +4266,7 @@ mod tests {
     #[test]
     fn fr_88_f_opens_the_prompt_only_in_the_lint_tab() {
         let tmp = Tmp::new("fr_88_tab");
-        let mut app = fix_app(&tmp, "");
+        let mut app = fix_app(&tmp, TARGET_ALL);
         for tab in ['2', '3'] {
             ch(&mut app, tab);
             ch(&mut app, 'F');
@@ -4066,7 +4277,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn ac_74_fr_89_fr_90_y_fixes_the_files_and_starts_a_run() {
         let tmp = Tmp::new("ac_74");
-        let mut app = fix_app(&tmp, "");
+        let mut app = fix_app(&tmp, TARGET_ALL);
         tmp.write("b.md", "# B\n");
         ch(&mut app, 'F');
         ch(&mut app, 'y');
@@ -4085,9 +4296,9 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn ac_75_fr_89_excluded_files_are_not_fixed() {
+    async fn ac_75_fr_89_files_not_selected_by_target_are_not_fixed() {
         let tmp = Tmp::new("ac_75");
-        let mut app = fix_app(&tmp, "exclude = [\"docs/**\"]\n");
+        let mut app = fix_app(&tmp, "target = [\"a.md\"]\n");
         std::fs::create_dir(tmp.0.join("docs")).unwrap();
         tmp.write("docs/b.md", UNSPACED);
         ch(&mut app, 'F');
@@ -4098,9 +4309,19 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn fr_89_without_target_no_file_is_fixed() {
+        let tmp = Tmp::new("fr_89_none");
+        let mut app = fix_app(&tmp, "");
+        ch(&mut app, 'F');
+        ch(&mut app, 'y');
+        assert_eq!(tmp.read("a.md").as_deref(), Some(UNSPACED));
+        assert_status(&app, "fixed 0 files");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn ac_76_fr_89_fix_uses_the_edited_configuration() {
         let tmp = Tmp::new("ac_76");
-        let mut app = fix_app(&tmp, "");
+        let mut app = fix_app(&tmp, TARGET_ALL);
         ch(&mut app, '3');
         select_rule(&mut app, "syntax-lint");
         press(&mut app, KeyCode::Char(' '));
@@ -4117,7 +4338,7 @@ mod tests {
     async fn ac_77_fr_90_unwritable_file_is_named_in_the_status_line() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = Tmp::new("ac_77");
-        let mut app = fix_app(&tmp, "");
+        let mut app = fix_app(&tmp, TARGET_ALL);
         let path = tmp.0.join("a.md");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
         // AC-77 holds for a user who is not root; root can write a read-only file.
@@ -4136,7 +4357,7 @@ mod tests {
     async fn fr_90_other_files_are_still_fixed_and_the_first_failure_is_shown() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = Tmp::new("fr_90_others");
-        let mut app = fix_app(&tmp, "");
+        let mut app = fix_app(&tmp, TARGET_ALL);
         tmp.write("b.md", UNSPACED).write("c.md", UNSPACED);
         for file in ["a.md", "c.md"] {
             let mode = std::fs::Permissions::from_mode(0o444);

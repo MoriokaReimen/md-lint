@@ -166,15 +166,3 @@ fn ac_8_no_todo_file_without_the_options() {
     assert_eq!(todo_globbed(&sandbox), Vec::<String>::new());
     assert_eq!(sandbox.read("todo.md"), None);
 }
-
-#[test]
-fn ac_9_fr_10_default_config_excludes_todo_files() {
-    let sandbox = Sandbox::empty("todo_output_ac_9");
-    let init = sandbox.run(&["--init"]);
-    assert_eq!(init.code, Some(0), "{init:?}");
-    sandbox
-        .write("a.md", "# A\n## B\n")
-        .write("todo-20261213T102030.md", A_BAD);
-    let run = sandbox.run(&["--rule", "heading-hierarchy", "."]);
-    assert_eq!(run, out("", 0));
-}

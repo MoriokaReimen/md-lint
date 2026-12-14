@@ -1,3 +1,8 @@
+# md-lint configuration file, written by md-lint --tui.
+# Each [rules.<rule-id>] table configures one rule. A key that is not set uses its default.
+# [[terms]]: word-lint reports each variant and suggests the preferred term.
+# [[acronyms]]: acronym-definition treats each name as defined, with its expansion.
+
 # md-lint configuration
 #
 # Every rule is listed below with all of its options set to the default value,
@@ -11,9 +16,12 @@
 #
 # An unknown rule, an unknown key or a value of the wrong type is an error (exit code 2).
 
-# Files that are not linted (glob patterns matched against the displayed path).
-# todo-*.md is md-lint's own --todo output.
-exclude = ["todo-*.md"]
+# Files and directories that are linted (glob patterns matched against the displayed path;
+# a directory selects every file below it). Without `target` no file is linted.
+# Example: target = ["docs", "README.md"]
+
+# Files and directories that md-lint lints (paths as shown in the TUI).
+target = []
 
 # Acronyms such as "RAG" must be spelled out at first use.
 # Known acronyms come from a built-in list and from [[acronyms]] at the end of this file.

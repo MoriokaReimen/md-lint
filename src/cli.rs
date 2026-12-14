@@ -121,14 +121,14 @@ async fn lint_run(args: Args, config: Config) -> Result<ExitCode, String> {
     Ok(code)
 }
 
-/// Fixes the files `paths` expand to, except the excluded ones, before the lint (spec
+/// Fixes the files `paths` expand to, only those `target` selects (contract C-39), before the lint (spec
 /// `auto-fix` FR-1, FR-2). Prints `md-lint: fixed <path> (<n> fixes)` for each file
 /// written (FR-9) and `md-lint: <path>: <reason>` for each that cannot be written
 /// (FR-10) to stderr. Returns whether every fixed file was written.
 fn fix_files(paths: &[String], settings: &Settings) -> bool {
     let mut written = true;
     for path in runner::files(Path::new(""), paths) {
-        if settings.config.excludes(&path) {
+        if !settings.config.selects(&path) {
             continue;
         }
         match runner::fix_file(Path::new(""), &path, settings) {

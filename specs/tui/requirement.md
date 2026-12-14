@@ -3,7 +3,7 @@ type: Requirement
 title: Terminal user interface
 description: Interactive terminal mode for editing the configuration and its dictionary, choosing the files and directories to lint and running lint on the edited settings.
 status: draft
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-13T14:21:55Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-14T00:00:00Z" }
 ---
 
 # Terminal user interface
@@ -11,7 +11,7 @@ generated: { by: claude-code/claude-fable-5-2, at: "2026-12-13T14:21:55Z" }
 ## Summary
 `md-lint --tui [--config <FILE>] [PATH]...` opens a full-screen terminal UI built with `ratatui` and `crossterm`. It has three tabs:
 
-- Lint: choose the files to lint, run lint with the settings being edited and look at the findings.
+- Lint: choose the files to lint (`target`), run lint with the settings being edited and look at the findings.
 - Dictionary: edit the terms and acronyms of the configuration.
 - Config: edit the configuration.
 
@@ -100,7 +100,7 @@ These keys work when no text input, prompt or popup is open, in addition to the 
   - Config tab, right pane: `j/k move  i/Enter edit  x reset  h/Esc back  ? help`
   - Dictionary tab: `j/k move  h/l box  a add  e edit  d delete  p presets  ? help  q quit`
   - Lint tab: `j/k scroll  r run  f files  F fix  t todo  ? help  q quit`
-  - `Files` popup (FR-74): `j/k move  Space toggle  a all  Esc close`
+  - `Files` popup (FR-74): `j/k move  l/h open/close  Space toggle  a all  Esc close`
   - A text input or prompt is open: `Enter apply  Esc cancel`
 - FR-47: In the rule list, `[x]` is green and `[ ]` is dark gray; the severity `error` is red and `warning` is yellow. The selected row of every list is drawn reversed.
 - FR-48: In the Lint tab, a finding line is red when its severity is `error` and yellow when it is `warning`. The summary line is bold.
@@ -233,37 +233,40 @@ These keys work when no text input, prompt or popup is open, in addition to the 
   - A key added to an inline table or as a dotted key gets no comment.
 
 ### File selection
-- FR-74: In the Lint tab, `f` opens a bordered popup titled `Files` in the middle of the screen. It lists the files of the targets (FR-1) as a tree, one row per line. The file rows are in contract C-7 order, and each directory row (FR-86) comes directly before the first row inside its directory.
-  - A file that will be linted has the row `[x] <name>`.
-  - A file excluded (contract C-39) by the configuration as currently edited has the row `[ ] <name>`.
+- FR-74: In the Lint tab, `f` opens a bordered popup titled `Files` in the middle of the screen. It lists the files of the targets (FR-1) as a tree, one row per line. The file rows are in contract C-7 order, and each directory row (FR-86) comes directly before the first row inside its directory. Only the rows that FR-91 shows are drawn.
+  - A file that `target` (contract C-39) of the configuration as currently edited selects will be linted and has the row `[x] <name>`.
+  - Any other file has the row `[ ] <name>`.
   - `<name>` is the file name for a file found in a directory target, and the path as given for a file target.
   - A row is indented by two spaces for each directory row it is inside.
   - A target that does not exist or a directory that cannot be read adds no row.
   - With no files the popup shows `No files.`
 - FR-75: The file list is read from disk each time the popup opens.
-- FR-76: In the `Files` popup, the selected row is drawn reversed and the list scrolls to keep it visible. These keys move the selection as in FR-36 to FR-38:
+- FR-76: In the `Files` popup, the selected row is drawn reversed and the list scrolls to keep it visible. These keys move the selection among the shown rows (FR-91) as in FR-36 to FR-38:
   - `Up`, `Down`, `j` and `k`;
   - `g`, `G`, `Home` and `End`;
   - `Ctrl+D` and `Ctrl+U`.
-- FR-77: In the `Files` popup, `Space` toggles the selected file: checking it removes its entry from `exclude`; unchecking it appends its entry to `exclude`. The configuration counts as changed (FR-9).
-  - A file's entry is its displayed path with every leading `./` removed and a `\` put before each of `*`, `?`, `[`, `]`, `{`, `}` and `\`, so the entry matches only that file (contract C-39).
-  - Checking removes every entry that, with every leading `./` removed, equals the file's entry or its displayed path with every leading `./` removed.
-- FR-78: In the `Files` popup, `a` unchecks every file when every file is checked, and otherwise checks every file, as `Space` does for each file row in list order. Before it checks the files, it removes the entry (FR-87) of every directory row from `exclude`. `a` adds no directory entry.
-- FR-79: `Esc`, `f` and `q` close the `Files` popup. `Ctrl+S` and `Ctrl+C` work as in FR-12. Every other key is ignored.
-- FR-80: Entries of `exclude` that match no file of the list are kept unchanged.
-- FR-81: `r` (FR-28) lints only the files not excluded by the configuration as currently edited, so the summary line (FR-29) counts only those files.
-- FR-82: Saving writes `exclude` as a top-level array of strings. When saving adds the key, it goes before the first table and is preceded by the comment line `# Files that md-lint does not lint (paths as shown in the TUI).` When `exclude` becomes empty, the key is removed.
-- FR-85: In the `Files` popup, `Space` on a file that an `exclude` entry other than the file's own entry (FR-77) matches leaves the configuration unchanged and shows `excluded by pattern '<entry>'` in the status line, naming the first such entry. `a` (FR-78) leaves a file unchanged when an entry matches it that is neither the file's own entry nor the entry of a directory row (FR-87), and ignores such files when it decides whether every file is checked.
+- FR-77: In the `Files` popup, `Space` toggles the selected file: checking it appends its entry to `target`; unchecking it removes its entry from `target`. The configuration counts as changed (FR-9).
+  - A file's entry is its displayed path with every leading `./` removed and a `\` put before each of `*`, `?`, `[`, `]`, `{`, `}` and `\`, so the entry selects only that file (contract C-39).
+  - Unchecking removes every entry that, with every leading `./` removed, equals the file's entry or its displayed path with every leading `./` removed.
+- FR-78: In the `Files` popup, `a` checks every file when some file is unchecked, and otherwise unchecks every file, as `Space` does for each file row in list order, rows hidden by FR-91 included. Before it unchecks the files, it removes the entry (FR-87) of every directory row from `target`. `a` adds no directory entry.
+- FR-79: `Esc`, `f` and `q` close the `Files` popup. `Ctrl+S` and `Ctrl+C` work as in FR-12. Every other key not named in FR-76 to FR-78 and FR-91 to FR-93 is ignored.
+- FR-80: Entries of `target` that match no file of the list are kept unchanged.
+- FR-81: `r` (FR-28) lints only the files that `target` of the configuration as currently edited selects, so the summary line (FR-29) counts only those files.
+- FR-82: Saving writes `target` as a top-level array of strings. When saving adds the key, it goes before the first table and is preceded by the comment line `# Files and directories that md-lint lints (paths as shown in the TUI).` When `target` becomes empty, the key is removed.
+- FR-85: In the `Files` popup, `Space` on a checked file that a `target` entry other than the file's own entry (FR-77) selects leaves the configuration unchanged and shows `selected by pattern '<entry>'` in the status line, naming the first such entry. `a` (FR-78) leaves a file unchanged when an entry selects it that is neither the file's own entry nor the entry of a directory row (FR-87), and ignores such files when it decides whether some file is unchecked.
 - FR-83: In TUI mode, the search of a directory target (contract C-5) also enters directories whose name starts with `.`, both for the `Files` popup (FR-74) and for `r` (FR-28). Directories named exactly `.git` are still skipped. Files whose name starts with `.` are still skipped. Outside TUI mode contract C-5 applies unchanged.
 - FR-86: In the `Files` popup, each directory target with at least one file row has a directory row. Each directory below a directory target that holds a file row, directly or in a directory below it, has a directory row too.
-  - The row is `[x] <name>/` when at least one file inside the directory will be linted, and `[ ] <name>/` when every file inside it is excluded.
+  - The row is `<fold>[x] <name>/` when at least one file inside the directory will be linted, and `<fold>[ ] <name>/` when no file inside it will be linted. `<fold>` is given by FR-91.
   - `<name>` is the target as given for a directory target, and the directory name for a directory below a target. A target that already ends with `/` gets no second `/`.
   - A row is inside a directory when its file, or its directory, is in that directory or in a directory below it.
 - FR-87: In the `Files` popup, `Space` on a directory row toggles the whole directory. The directory's entry is `<prefix>**`. Here `<prefix>` is the part of the displayed path (contract C-6) of the files inside the directory up to and including the `/` after the directory, with every leading `./` removed and escaped as in FR-77. The entry of directory `docs` is `docs/**`; the entry of the directory target `.` is `**`.
-  - When `exclude` holds the directory's entry, compared with every leading `./` removed, `Space` removes every such entry.
-  - Otherwise, when the row is `[x]`, `Space` appends the directory's entry to `exclude`.
-  - Otherwise `Space` removes the own entry (FR-77) of every file row inside the directory and the entry of every directory row inside it. When `exclude` holds none of them, the configuration stays unchanged and the status line shows `excluded by pattern '<entry>'`, naming the first `exclude` entry that matches the first file row inside the directory.
-  - When `exclude` changes, the configuration counts as changed (FR-9).
+  - When `target` holds the directory's entry, compared with every leading `./` removed, `Space` removes every such entry.
+  - Otherwise, when the row is `[ ]`, `Space` appends the directory's entry to `target`.
+  - Otherwise `Space` removes the own entry (FR-77) of every file row inside the directory and the entry of every directory row inside it. When `target` holds none of them, the configuration stays unchanged and the status line shows `selected by pattern '<entry>'`, naming the first `target` entry that selects the first checked file row inside the directory.
+  - When `target` changes, the configuration counts as changed (FR-9).
+- FR-91: Each time the `Files` popup opens, every directory row is collapsed. The rows inside a collapsed directory row are not shown; every other row is shown. `<fold>` is `▸ ` for a collapsed directory row and `▾ ` for an expanded one.
+- FR-92: In the `Files` popup, `l`, `Right` and `Enter` expand the selected directory row when it is collapsed. On any other row they do nothing.
+- FR-93: In the `Files` popup, `h` and `Left` collapse the selected directory row when it is expanded. On any other row they do nothing.
 
 In the acceptance criteria, `<config header>` stands for the text of FR-70 including the empty line. Written as a string, it is:
 
@@ -322,7 +325,7 @@ The TUI is tested with its state driven by key events and rendered to a `ratatui
 
 ### Lint tab
 - AC-15 (FR-28, FR-29):
-  - Given `a.md` = `"# A\n### B\n"` and no `.md-lint.toml`.
+  - Given `a.md` = `"# A\n### B\n"` and `.md-lint.toml` = `"target = [\"**\"]\n"`.
   - When `md-lint --tui a.md` starts and `1`, `r` are sent and the run finishes:
   - then the screen shows `a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]` and the summary line ends with `in 1 files`.
 - AC-16 (FR-28):
@@ -391,7 +394,7 @@ The TUI is tested with its state driven by key events and rendered to a `ratatui
   - The cells of `warning` on that row are yellow.
   - The cells of `[3] Config` in the tab bar are bold and reversed.
 - AC-31 (FR-48, FR-53):
-  - Given `a.md` = `"# A\n### B\n"` and no `.md-lint.toml`.
+  - Given `a.md` = `"# A\n### B\n"` and `.md-lint.toml` = `"target = [\"**\"]\n"`.
   - When `md-lint --tui a.md` starts and `1`, `r` are sent and the run finishes:
   - then the cells of the line `a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]` are red;
   - the screen shows `Findings per rule`, and a screen line below it contains `heading-hierarchy` and `1`.
@@ -475,100 +478,107 @@ The TUI is tested with its state driven by key events and rendered to a `ratatui
 - AC-49 (FR-73): Given `.md-lint.toml` = `"rules.word-lint = { enabled = false }\n"`, the user presses `3`, selects `word-lint` and sends `s` and `Ctrl+S`. Then `.md-lint.toml` is `"<config header>rules.word-lint = { enabled = false, severity = \"error\" }\n"`.
 
 ### Selecting files
-- AC-50 (FR-74, FR-77, FR-9):
+- AC-50 (FR-74, FR-91, FR-92, FR-77, FR-9):
   - Given `a.md` and `b.md`, each `"# A\n### B\n"`, and an empty `.md-lint.toml`.
-  - When `md-lint --tui` starts and `1`, `f` are sent, then the screen shows `Files`, `[x] ./`, `  [x] a.md` and `  [x] b.md`.
-  - After `j` and `Space`, the screen shows `[ ] a.md` and `[x] b.md`, and the first screen line ends with ` *`.
-- AC-51 (FR-81, FR-79): Continuing AC-50, when `Esc` and `r` are sent and the run finishes, then no screen line contains `./a.md:` and the summary line is `1 errors, 1 warnings in 1 files`.
-- AC-52 (FR-82, FR-32): Continuing AC-50, when `Ctrl+S` is sent, then `.md-lint.toml` is `"<config header># Files that md-lint does not lint (paths as shown in the TUI).\nexclude = [\"a.md\"]\n"`.
+  - When `md-lint --tui` starts and `1`, `f` are sent, then the screen shows `Files` and `▸ [ ] ./`, and no screen line contains `a.md`.
+  - After `l`, the screen shows `▾ [ ] ./`, `  [ ] a.md` and `  [ ] b.md`.
+  - After `j` and `Space`, the screen shows `▾ [x] ./`, `[x] a.md` and `[ ] b.md`, and the first screen line ends with ` *`.
+- AC-51 (FR-81, FR-79): Continuing AC-50, when `Esc` and `r` are sent and the run finishes, then no screen line contains `./b.md:` and the summary line is `1 errors, 1 warnings in 1 files`.
+- AC-52 (FR-82, FR-32): Continuing AC-50, when `Ctrl+S` is sent, then `.md-lint.toml` is `"<config header># Files and directories that md-lint lints (paths as shown in the TUI).\ntarget = [\"a.md\"]\n"`.
 - AC-53 (FR-74, FR-80, FR-77, FR-82):
-  - Given `a.md` and `b.md` and `.md-lint.toml` = `"exclude = [\"a.md\", \"gone.md\"]\n"`.
-  - When `md-lint --tui` starts and `1`, `f` are sent, then the screen shows `[ ] a.md` and `[x] b.md`.
-  - After `j`, `Space` and `Ctrl+S`, `.md-lint.toml` is `"<config header>exclude = [\"gone.md\"]\n"`.
-  - After another `Space` and `Ctrl+S`, it is `"<config header>exclude = [\"gone.md\", \"a.md\"]\n"`.
+  - Given `a.md` and `b.md` and `.md-lint.toml` = `"target = [\"a.md\", \"gone.md\"]\n"`.
+  - When `md-lint --tui` starts and `1`, `f`, `l` are sent, then the screen shows `[x] a.md` and `[ ] b.md`.
+  - After `j`, `Space` and `Ctrl+S`, `.md-lint.toml` is `"<config header>target = [\"gone.md\"]\n"`.
+  - After another `Space` and `Ctrl+S`, it is `"<config header>target = [\"gone.md\", \"a.md\"]\n"`.
 - AC-54 (FR-78):
-  - Given `a.md` and `b.md` and an empty `.md-lint.toml`, when `1`, `f` and `a` are sent, then the screen shows `[ ] a.md` and `[ ] b.md`.
-  - After `j`, `j`, `Space` and `a`, the screen shows `[x] a.md` and `[x] b.md`.
+  - Given `a.md` and `b.md` and an empty `.md-lint.toml`, when `1`, `f`, `a` and `l` are sent, then the screen shows `[x] a.md` and `[x] b.md`.
+  - After `j`, `Space` and `a`, the screen shows `[x] a.md` and `[x] b.md`.
+  - After another `a`, the screen shows `[ ] a.md` and `[ ] b.md`.
 - AC-55 (FR-74, FR-75):
   - Given an empty directory and an empty `.md-lint.toml`, when `1` and `f` are sent, then the screen shows `No files.`
-  - After `Esc`, creating `c.md` and sending `f`, the screen shows `[x] ./` and `  [x] c.md`.
+  - After `Esc`, creating `c.md` and sending `f` and `l`, the screen shows `▾ [ ] ./` and `  [ ] c.md`.
 - AC-56 (FR-79, FR-46):
-  - Given `a.md` and an empty `.md-lint.toml`, when `1` and `f` are sent, then the key-hint line is `j/k move  Space toggle  a all  Esc close`.
+  - Given `a.md` and an empty `.md-lint.toml`, when `1` and `f` are sent, then the key-hint line is `j/k move  l/h open/close  Space toggle  a all  Esc close`.
   - After `3`, the screen still shows `Files`.
   - After `q`, no screen line contains `Files` and the Lint tab key-hint line is `j/k scroll  r run  f files  F fix  t todo  ? help  q quit`.
-- AC-57 (FR-81, contract C-39):
-  - Given `a.md` and `docs/b.md`, each `"# A\n### B\n"`, and `.md-lint.toml` = `"exclude = [\"./a.md\", \"docs/b.md\"]\n"`.
-  - When `md-lint .` runs, then stdout is empty and exit code is 0.
-  - When `md-lint a.md docs` runs, stdout is empty and exit code is 0.
-- AC-58 (contract C-40): Given `.md-lint.toml` = `"exclude = \"a.md\"\n"` and `a.md`, when `md-lint a.md` runs, then stderr is `md-lint: .md-lint.toml: invalid config: invalid value for 'exclude': expected array of strings` and exit code is 2.
+- AC-57: (removed; see spec target AC-3)
+- AC-58: (removed; see spec target AC-8)
 - AC-59 (FR-83, FR-74, FR-81):
-  - Given the files `a.md`, `.docs/b.md`, `.git/c.md` and `.hidden.md` and an empty `.md-lint.toml`. Each file is `"# A\n### B\n"`.
-  - When `md-lint --tui` starts and `1`, `f` are sent, then the screen shows the rows `[x] ./`, `  [x] .docs/`, `    [x] b.md` and `  [x] a.md` in this order, and no line contains `.hidden.md`, `.git` or `c.md`.
+  - Given the files `a.md`, `.docs/b.md`, `.git/c.md` and `.hidden.md` and `.md-lint.toml` = `"target = [\"**\"]\n"`. Each file is `"# A\n### B\n"`.
+  - When `md-lint --tui` starts and `1`, `f`, `l`, `j`, `l` are sent, then the screen shows the rows `▾ [x] ./`, `  ▾ [x] .docs/`, `    [x] b.md` and `  [x] a.md` in this order, and no line contains `.hidden.md`, `.git` or `c.md`.
   - After `Esc` and `r`, when the run finishes, the summary line is `2 errors, 2 warnings in 2 files`.
   - When `md-lint .` runs, stdout contains no line with `.docs/b.md`.
 - AC-60 (FR-85):
-  - Given `a.md` and `b.md` and `.md-lint.toml` = `"exclude = [\"*.md\"]\n"`.
-  - When `md-lint --tui` starts and `1`, `f` are sent, then the screen shows `[ ] ./`, `[ ] a.md` and `[ ] b.md`.
-  - After `j` and `Space`, the status line shows `excluded by pattern '*.md'`, the screen still shows `[ ] a.md`, and after `Ctrl+S` the file `.md-lint.toml` is `"<config header>exclude = [\"*.md\"]\n"`, with `exclude` unchanged.
-- AC-61 (contract C-39):
-  - Given `a.md`, `docs/b.md` and `docs/sub/c.md`, each `"# A\n### B\n"`, and `.md-lint.toml` = `"exclude = [\"*.md\", \"docs/**/c.md\"]\n"`.
-  - When `md-lint --rule heading-hierarchy .` runs, then stdout is `./docs/b.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]` and exit code is 1.
-- AC-62 (contract C-41): Given `.md-lint.toml` = `"exclude = [\"[a.md\"]\n"` and `a.md`, when `md-lint a.md` runs, then stderr is `md-lint: .md-lint.toml: invalid config: invalid pattern in 'exclude': '[a.md'` and exit code is 2.
+  - Given `a.md` and `b.md` and `.md-lint.toml` = `"target = [\"*.md\"]\n"`.
+  - When `md-lint --tui` starts and `1`, `f`, `l` are sent, then the screen shows `▾ [x] ./`, `[x] a.md` and `[x] b.md`.
+  - After `j` and `Space`, the status line shows `selected by pattern '*.md'`, the screen still shows `[x] a.md`, and after `Ctrl+S` the file `.md-lint.toml` is `"<config header>target = [\"*.md\"]\n"`, with `target` unchanged.
+- AC-61: (removed; see spec target AC-6)
+- AC-62: (removed; see spec target AC-9)
 - AC-63 (FR-77):
   - Given `a[b.md` and `[x].md`, each `"# A\n### B\n"`, and an empty `.md-lint.toml`.
-  - When `md-lint --tui` starts and `1`, `f` are sent, then `Space` on the file rows `[x].md` and `a[b.md`, then `Ctrl+S`: both files show `[ ]`, and the `exclude` value of `.md-lint.toml`, read as TOML, is the two strings `\[x\].md` and `a\[b.md`.
-  - Then `md-lint --rule heading-hierarchy .` runs with stdout empty, stderr empty and exit code 0.
-  - When the TUI starts again and `1`, `f`, `Space` on the file row `[x].md`, `Space` on the file row `a[b.md` and `Ctrl+S` are sent, then both files show `[x]` and `.md-lint.toml` has no `exclude` key.
+  - When `md-lint --tui` starts and `1`, `f`, `l` are sent, then `Space` on the file rows `[x].md` and `a[b.md`, then `Ctrl+S`: both file rows start with `[x]` after their indentation, and the `target` value of `.md-lint.toml`, read as TOML, is the two strings `\[x\].md` and `a\[b.md`.
+  - Then `md-lint --rule heading-hierarchy .` runs with stdout the two lines `./[x].md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]` and `./a[b.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]`, and exit code 1.
+  - When the TUI starts again and `1`, `f`, `l`, `Space` on the file row `[x].md`, `Space` on the file row `a[b.md` and `Ctrl+S` are sent, then both file rows start with `[ ]` after their indentation and `.md-lint.toml` has no `target` key.
 ### Directory tree
-- AC-64 (FR-74, FR-86):
-  - Given `a.md`, `docs/b.md` and `docs/sub/c.md`, each `"# A\n### B\n"`, and an empty `.md-lint.toml`.
-  - When `md-lint --tui` starts and `1`, `f` are sent, then the popup shows these rows in this order: `[x] ./`, `  [x] a.md`, `  [x] docs/`, `    [x] b.md`, `    [x] sub/`, `      [x] c.md`.
+- AC-64 (FR-74, FR-86, FR-91, FR-92):
+  - Given `a.md`, `docs/b.md` and `docs/sub/c.md`, each `"# A\n### B\n"`, and `.md-lint.toml` = `"target = [\"**\"]\n"`.
+  - When `md-lint --tui` starts and `1`, `f` are sent, then the popup shows `▸ [x] ./` and no screen line contains `a.md`.
+  - After `l`, `j`, `j`, `l`, `j`, `j` and `l`, the popup shows these rows in this order: `▾ [x] ./`, `  [x] a.md`, `  ▾ [x] docs/`, `    [x] b.md`, `    ▾ [x] sub/`, `      [x] c.md`.
 - AC-65 (FR-87, FR-86, FR-82, FR-85, FR-9):
-  - Continuing AC-64, after `j`, `j` and `Space`, the screen shows `[x] ./`, `[x] a.md`, `[ ] docs/`, `[ ] b.md`, `[ ] sub/` and `[ ] c.md`, and the first screen line ends with ` *`.
-  - After `Ctrl+S`, `.md-lint.toml` is `"<config header># Files that md-lint does not lint (paths as shown in the TUI).\nexclude = [\"docs/**\"]\n"`.
-  - After `j` and `Space`, the status line shows `excluded by pattern 'docs/**'` and the screen still shows `[ ] b.md`.
-  - After `k`, `Space` and `Ctrl+S`, the screen shows `[x] docs/`, `[x] b.md`, `[x] sub/` and `[x] c.md`, and `.md-lint.toml` has no `exclude` key.
+  - Given `a.md`, `docs/b.md` and `docs/sub/c.md`, each `"# A\n### B\n"`, and an empty `.md-lint.toml`.
+  - When `md-lint --tui` starts and `1`, `f`, `l`, `j`, `j`, `l`, `j`, `j`, `l`, `k`, `k` and `Space` are sent, then the screen shows `▾ [x] ./`, `[ ] a.md`, `▾ [x] docs/`, `[x] b.md`, `▾ [x] sub/` and `[x] c.md`, and the first screen line ends with ` *`.
+  - After `Ctrl+S`, `.md-lint.toml` is `"<config header># Files and directories that md-lint lints (paths as shown in the TUI).\ntarget = [\"docs/**\"]\n"`.
+  - After `j` and `Space`, the status line shows `selected by pattern 'docs/**'` and the screen still shows `[x] b.md`.
+  - After `k`, `Space` and `Ctrl+S`, the screen shows `[ ] docs/`, `[ ] b.md`, `[ ] sub/` and `[ ] c.md`, and `.md-lint.toml` has no `target` key.
 - AC-66 (FR-87, FR-81, contract C-39):
-  - Given the files and configuration of AC-64, when `1`, `f`, `j`, `j`, `Space`, `Esc` and `r` are sent and the run finishes, then the summary line is `1 errors, 1 warnings in 1 files`.
-  - After `Ctrl+S` and quitting, when `md-lint --rule heading-hierarchy .` runs, then stdout is `./a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]` and exit code is 1.
+  - Given the files of AC-65 and an empty `.md-lint.toml`, when `1`, `f`, `l`, `j`, `j`, `Space`, `Esc` and `r` are sent and the run finishes, then the summary line is `2 errors, 2 warnings in 2 files`.
+  - After `Ctrl+S` and quitting, when `md-lint --rule heading-hierarchy .` runs, then stdout is the two lines `./docs/b.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]` and `./docs/sub/c.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]`, and exit code is 1.
 - AC-67 (FR-87):
-  - Given `a.md` and an empty `.md-lint.toml`, when `1`, `f` and `Space` are sent, then the screen shows `[ ] ./` and `[ ] a.md`.
-  - After `Ctrl+S`, the `exclude` value of `.md-lint.toml`, read as TOML, is the one string `**`.
+  - Given `a.md` and an empty `.md-lint.toml`, when `1`, `f` and `Space` are sent, then the screen shows `▸ [x] ./`. After `l`, it shows `[x] a.md`.
+  - After `Ctrl+S`, the `target` value of `.md-lint.toml`, read as TOML, is the one string `**`.
 - AC-68 (FR-87):
-  - Given `docs/b.md` and `docs/c.md` and `.md-lint.toml` = `"exclude = [\"docs/b.md\", \"docs/c.md\"]\n"`.
-  - When `md-lint --tui` starts and `1`, `f` are sent, then the screen shows `[ ] ./`, `[ ] docs/`, `[ ] b.md` and `[ ] c.md`.
-  - After `j`, `Space` and `Ctrl+S`, the screen shows `[x] ./`, `[x] docs/`, `[x] b.md` and `[x] c.md`, and `.md-lint.toml` has no `exclude` key.
+  - Given `docs/b.md` and `docs/c.md` and `.md-lint.toml` = `"target = [\"docs/b.md\", \"docs/c.md\"]\n"`.
+  - When `md-lint --tui` starts and `1`, `f`, `l`, `j`, `l` are sent, then the screen shows `▾ [x] ./`, `▾ [x] docs/`, `[x] b.md` and `[x] c.md`.
+  - After `Space` and `Ctrl+S`, the screen shows `[ ] ./`, `[ ] docs/`, `[ ] b.md` and `[ ] c.md`, and `.md-lint.toml` has no `target` key.
 - AC-69 (FR-87):
-  - Given `docs/b.md` and `.md-lint.toml` = `"exclude = [\"*/*.md\"]\n"`.
-  - When `md-lint --tui` starts and `1`, `f`, `j` and `Space` are sent, then the status line shows `excluded by pattern '*/*.md'` and the screen still shows `[ ] docs/`.
-  - After `Ctrl+S`, `.md-lint.toml` is `"<config header>exclude = [\"*/*.md\"]\n"`.
+  - Given `docs/b.md` and `.md-lint.toml` = `"target = [\"*/*.md\"]\n"`.
+  - When `md-lint --tui` starts and `1`, `f`, `l`, `j` and `Space` are sent, then the status line shows `selected by pattern '*/*.md'` and the screen still shows `[x] docs/`.
+  - After `Ctrl+S`, `.md-lint.toml` is `"<config header>target = [\"*/*.md\"]\n"`.
 - AC-70 (FR-78, FR-85):
-  - Given `a.md` and `docs/b.md` and `.md-lint.toml` = `"exclude = [\"docs/**\"]\n"`.
-  - When `md-lint --tui` starts and `1`, `f` and `a` are sent, then the screen shows `[x] ./`, `[x] a.md`, `[x] docs/` and `[x] b.md`. After `Ctrl+S`, `.md-lint.toml` has no `exclude` key.
-  - After another `a` and `Ctrl+S`, the screen shows `[ ] ./`, `[ ] a.md`, `[ ] docs/` and `[ ] b.md`, and the `exclude` value of `.md-lint.toml`, read as TOML, is the two strings `a.md` and `docs/b.md`.
+  - Given `a.md` and `docs/b.md` and `.md-lint.toml` = `"target = [\"docs/**\"]\n"`.
+  - When `md-lint --tui` starts and `1`, `f`, `a`, `l`, `j`, `j` and `l` are sent, then the screen shows `[x] ./`, `[x] a.md`, `[x] docs/` and `[x] b.md`. After `Ctrl+S`, the `target` value of `.md-lint.toml`, read as TOML, is the two strings `docs/**` and `a.md`.
+  - After another `a` and `Ctrl+S`, the screen shows `[ ] ./`, `[ ] a.md`, `[ ] docs/` and `[ ] b.md`, and `.md-lint.toml` has no `target` key.
 - AC-71 (FR-74, FR-86, FR-87):
-  - Given `a.md` and `docs/b.md` and an empty `.md-lint.toml`, when `md-lint --tui a.md docs` starts and `1`, `f` are sent, then the popup shows these rows in this order: `[x] a.md`, `[x] docs/`, `  [x] b.md`.
-  - After `j`, `Space` and `Ctrl+S`, the `exclude` value of `.md-lint.toml`, read as TOML, is the one string `docs/**`.
+  - Given `a.md` and `docs/b.md` and an empty `.md-lint.toml`, when `md-lint --tui a.md docs` starts and `1`, `f` are sent, then the popup shows the rows `[ ] a.md` and `▸ [ ] docs/` in this order.
+  - After `j` and `l`, the rows are `[ ] a.md`, `▾ [ ] docs/` and `  [ ] b.md` in this order.
+  - After `Space` and `Ctrl+S`, the `target` value of `.md-lint.toml`, read as TOML, is the one string `docs/**`.
 - AC-72 (FR-87):
-  - Given `d[1]/a.md` and an empty `.md-lint.toml`, when `1`, `f`, `j`, `Space` and `Ctrl+S` are sent, then the screen shows `[ ] d[1]/` and `[ ] a.md`, and the `exclude` value of `.md-lint.toml`, read as TOML, is the one string `d\[1\]/**`.
-  - Then `md-lint --rule heading-hierarchy .` runs with `a.md` = `"# A\n### B\n"` in `d[1]`: stdout is empty and exit code is 0.
+  - Given `d[1]/a.md` = `"# A\n### B\n"` and an empty `.md-lint.toml`, when `1`, `f`, `l`, `j`, `Space` and `Ctrl+S` are sent, then the screen shows `[x] d[1]/`, and the `target` value of `.md-lint.toml`, read as TOML, is the one string `d\[1\]/**`.
+  - Then `md-lint --rule heading-hierarchy .` runs with stdout `./d[1]/a.md:2:1: error: heading level skipped (1 -> 3) [heading-hierarchy]` and exit code 1.
+### Folding directories
+- AC-79 (FR-92, FR-93):
+  - Continuing AC-64, after `h`, the screen shows `    ▸ [x] sub/` and no screen line contains `c.md`.
+  - After `k`, `k` and `h`, the screen shows `  ▸ [x] docs/` and no screen line contains `b.md`.
+  - After `k` and `h`, the screen still shows `  [x] a.md` and `  ▸ [x] docs/`.
+  - After `j` and `Enter`, the screen shows `  ▾ [x] docs/` and `    [x] b.md`. After `Left`, it shows `  ▸ [x] docs/`; after `Right`, it shows `  ▾ [x] docs/`.
+- AC-80 (FR-91, FR-75): Continuing AC-64, after `Esc` and `f`, the popup shows `▸ [x] ./` and no screen line contains `a.md`.
 
 ### Fixing files in the TUI
 - AC-73 (FR-88, FR-46):
-  - Given `a.md` = `"# A\n\n##B\n"` and an empty `.md-lint.toml`, when `md-lint --tui` starts and `F` is sent, then the screen shows `Confirm` and `Fix files in place? (y/n)`.
+  - Given `a.md` = `"# A\n\n##B\n"` and `.md-lint.toml` = `"target = [\"**\"]\n"`, when `md-lint --tui` starts and `F` is sent, then the screen shows `Confirm` and `Fix files in place? (y/n)`.
   - After `n`, no screen line contains `Fix files in place?` and `a.md` is still `"# A\n\n##B\n"`. The same holds after `F` and `Esc`.
 - AC-74 (FR-89, FR-90):
-  - Given `a.md` = `"# A\n\n##B\n"`, `b.md` = `"# B\n"` and an empty `.md-lint.toml`, when `md-lint --tui` starts and `F`, `y` are sent, then `a.md` is `"# A\n\n## B\n"`, `b.md` is unchanged and the status line shows `fixed 1 files`.
+  - Given `a.md` = `"# A\n\n##B\n"`, `b.md` = `"# B\n"` and `.md-lint.toml` = `"target = [\"**\"]\n"`, when `md-lint --tui` starts and `F`, `y` are sent, then `a.md` is `"# A\n\n## B\n"`, `b.md` is unchanged and the status line shows `fixed 1 files`.
   - When the run finishes, no screen line contains `not followed by a space` and the summary line ends with `in 2 files`.
 - AC-75 (FR-89):
-  - Given `a.md` and `docs/b.md`, each `"# A\n\n##B\n"`, and `.md-lint.toml` = `"exclude = [\"docs/**\"]\n"`, when `md-lint --tui` starts and `F`, `y` are sent, then `a.md` is `"# A\n\n## B\n"`, `docs/b.md` is unchanged and the status line shows `fixed 1 files`.
+  - Given `a.md` and `docs/b.md`, each `"# A\n\n##B\n"`, and `.md-lint.toml` = `"target = [\"a.md\"]\n"`, when `md-lint --tui` starts and `F`, `y` are sent, then `a.md` is `"# A\n\n## B\n"`, `docs/b.md` is unchanged and the status line shows `fixed 1 files`.
 - AC-76 (FR-89):
-  - Given `a.md` = `"# A\n\n##B\n"` and an empty `.md-lint.toml`, when `md-lint --tui` starts and `3` is sent, `syntax-lint` is selected and disabled with `Space`, and then `1`, `F`, `y` are sent, then `a.md` is unchanged and the status line shows `fixed 0 files`.
-- AC-77 (FR-90): Given `a.md` = `"# A\n\n##B\n"` made read-only (Unix, not root) and an empty `.md-lint.toml`, when `md-lint --tui` starts and `F`, `y` are sent, then the status line shows `cannot fix ./a.md: Permission denied`.
+  - Given `a.md` = `"# A\n\n##B\n"` and `.md-lint.toml` = `"target = [\"**\"]\n"`, when `md-lint --tui` starts and `3` is sent, `syntax-lint` is selected and disabled with `Space`, and then `1`, `F`, `y` are sent, then `a.md` is unchanged and the status line shows `fixed 0 files`.
+- AC-77 (FR-90): Given `a.md` = `"# A\n\n##B\n"` made read-only (Unix, not root) and `.md-lint.toml` = `"target = [\"**\"]\n"`, when `md-lint --tui` starts and `F`, `y` are sent, then the status line shows `cannot fix ./a.md: Permission denied`.
 - AC-78 (FR-3): When `md-lint --tui --fix a.md`, then stderr is `md-lint: --tui cannot be combined with --fix` and exit code is 2.
 
 ## Out of Scope
-- Collapsing and expanding directory rows.
+- Keeping which directory rows are expanded after the `Files` popup closes.
 - Directory rows for directories without a file row.
 - Mouse support and custom key bindings.
 - Vim counts (`5j`), operators (`dd`), visual mode, `/` search and command history.
@@ -576,7 +586,7 @@ The TUI is tested with its state driven by key events and rendered to a `ratatui
 - Editing Markdown files other than by FR-88 to FR-90, or jumping from a finding to an editor.
 - Repairing an invalid configuration or dictionary inside the TUI.
 - Adding lint targets inside the TUI beyond the PATH arguments; only files under them can be checked or unchecked.
-- Comments per entry in `exclude`.
+- Comments per entry in `target`.
 - Filtering or sorting findings.
 - Help texts for the Dictionary or Lint tab, translated help texts, and inserting the example into the input.
 - Comments for each `[[terms]]` or `[[acronyms]]` entry, wrapping long comment lines, and updating a comment when a description changes.

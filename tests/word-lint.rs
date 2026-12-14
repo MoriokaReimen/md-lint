@@ -10,9 +10,7 @@ const ARGS: [&str; 3] = ["--rule", "word-lint", "a.md"];
 /// A sandbox with the given `.md-lint.toml` and `a.md`.
 fn sandbox(name: &str, config: &str, markdown: &str) -> Sandbox {
     let sandbox = Sandbox::new(name);
-    sandbox
-        .write(".md-lint.toml", config)
-        .write("a.md", markdown);
+    sandbox.write_config(config).write("a.md", markdown);
     sandbox
 }
 
@@ -85,7 +83,7 @@ fn ac_5_without_configuration_reports_nothing() {
 fn ac_6_terms_come_from_the_config_file_named_by_config() {
     let sandbox = Sandbox::new("word_lint_ac_6");
     sandbox
-        .write("conf/md-lint.toml", SERVER_CONFIG)
+        .write_config_at("conf/md-lint.toml", SERVER_CONFIG)
         .write("a.md", "サーバ\n");
     assert_eq!(
         sandbox.run(&[

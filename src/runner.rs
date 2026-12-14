@@ -196,7 +196,7 @@ fn expand(base: &Path, paths: &[String], dot_dirs: bool) -> Vec<Result<String, S
 
 /// The files the PATH arguments expand to, in contract C-7 order, as displayed paths
 /// (contract C-6). A PATH that does not exist or a directory that cannot be read adds
-/// nothing. Excluded files (contract C-39) are listed too (spec `tui` FR-74).
+/// nothing. Files that `target` does not select (contract C-39) are listed too (spec `tui` FR-74).
 pub fn files(base: &Path, paths: &[String]) -> Vec<String> {
     expand(base, paths, false).into_iter().flatten().collect()
 }
@@ -226,6 +226,12 @@ pub fn fix_file(base: &Path, path: &str, settings: &Settings) -> Result<usize, S
         std::fs::write(&file, fixed).map_err(|error| io_reason(&error))?;
     }
     Ok(fixes)
+}
+
+/// False for a file that `target` does not select: it is neither linted nor counted
+/// (contract C-39). An error (contract C-22) is always kept, so it is reported.
+fn linted(target: &Result<String, String>, config: &Config) -> bool {
+    target.as_ref().map_or(true, |path| config.selects(path))
 }
 
 /// Reads and lints one target. At most as many targets as the semaphore has permits are
@@ -266,7 +272,7 @@ pub async fn lint(paths: &[String], settings: Arc<Settings>) -> Outcome {
 }
 
 /// [`lint`] with every PATH looked up under `base` (empty for the current directory).
-/// Files excluded by the configuration (contract C-39) are skipped.
+/// Only the files that `target` selects are linted (contract C-39).
 /// Paths in findings and error messages stay as given, without `base` (spec `tui` FR-28).
 /// `dot_dirs` also searches directories whose name starts with `.` (spec `tui` FR-83).
 pub async fn lint_in(
@@ -277,15 +283,9 @@ pub async fn lint_in(
 ) -> Outcome {
     let parallelism = std::thread::available_parallelism().map_or(1, usize::from);
     let permits = Arc::new(Semaphore::new(parallelism));
-    // Excluded files are neither linted nor counted (contract C-39).
-    let excluded = |target: &Result<String, String>| {
-        target
-            .as_ref()
-            .is_ok_and(|path| settings.config.excludes(path))
-    };
     let tasks: Vec<_> = expand(base, paths, dot_dirs)
         .into_iter()
-        .filter(|target| !excluded(target))
+        .filter(|target| linted(target, &settings.config))
         .enumerate()
         .map(|(index, target)| {
             tokio::spawn(lint_target(

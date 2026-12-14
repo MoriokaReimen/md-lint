@@ -10,7 +10,7 @@ fn assert_lint(name: &str, config: Option<&str>, content: &str, stdout: &str) {
     let sandbox = Sandbox::new(name);
     sandbox.write("a.md", content);
     if let Some(config) = config {
-        sandbox.write(".md-lint.toml", config);
+        sandbox.write_config(config);
     }
     assert_eq!(
         sandbox.run(&["--rule", "sentence-complexity", "a.md"]),

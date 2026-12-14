@@ -8,9 +8,7 @@ use common::{Run, Sandbox, out};
 /// A sandbox with the given `.md-lint.toml` and `a.md`.
 fn sandbox(name: &str, config: &str, markdown: &str) -> Sandbox {
     let sandbox = Sandbox::new(name);
-    sandbox
-        .write(".md-lint.toml", config)
-        .write("a.md", markdown);
+    sandbox.write_config(config).write("a.md", markdown);
     sandbox
 }
 

@@ -11,7 +11,7 @@ const TOO_LONG: &str = "a.md:1:1: warning: sentence too long (101 chars > 100) [
 fn lint(name: &str, config: Option<&str>, markdown: &str) -> Run {
     let sandbox = Sandbox::new(name);
     if let Some(config) = config {
-        sandbox.write(".md-lint.toml", config);
+        sandbox.write_config(config);
     }
     sandbox.write("a.md", markdown);
     sandbox.run(&["--rule", "sentence-lint", "a.md"])

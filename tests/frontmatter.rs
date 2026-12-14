@@ -84,7 +84,7 @@ fn ac_6_valid_or_absent_frontmatter_is_not_reported() {
 #[test]
 fn ac_7_reports_each_missing_required_key() {
     let sandbox = Sandbox::new("frontmatter_ac_7");
-    sandbox.write(".md-lint.toml", KEYS_3);
+    sandbox.write_config(KEYS_3);
     sandbox.write("a.md", "---\ntitle: a\n---\n");
     assert_eq!(
         sandbox.run(&ARGS),
@@ -99,7 +99,7 @@ fn ac_7_reports_each_missing_required_key() {
 #[test]
 fn ac_8_toml_frontmatter_with_every_required_key_passes() {
     let sandbox = Sandbox::new("frontmatter_ac_8");
-    sandbox.write(".md-lint.toml", KEYS_3);
+    sandbox.write_config(KEYS_3);
     sandbox.write(
         "a.md",
         "+++\ntitle = \"a\"\ntags = []\nupdated = 2026-01-01\n+++\n",
@@ -110,7 +110,7 @@ fn ac_8_toml_frontmatter_with_every_required_key_passes() {
 #[test]
 fn ac_9_empty_frontmatter_is_an_empty_mapping() {
     let sandbox = Sandbox::new("frontmatter_ac_9");
-    sandbox.write(".md-lint.toml", KEYS_1);
+    sandbox.write_config(KEYS_1);
     sandbox.write("a.md", "---\n---\n# A\n");
     assert_eq!(
         sandbox.run(&ARGS),
@@ -124,7 +124,7 @@ fn ac_9_empty_frontmatter_is_an_empty_mapping() {
 #[test]
 fn ac_10_reports_missing_frontmatter_when_keys_are_required() {
     let sandbox = Sandbox::new("frontmatter_ac_10");
-    sandbox.write(".md-lint.toml", KEYS_1);
+    sandbox.write_config(KEYS_1);
     sandbox.write("a.md", "# A\n");
     assert_eq!(
         sandbox.run(&ARGS),
@@ -135,7 +135,7 @@ fn ac_10_reports_missing_frontmatter_when_keys_are_required() {
 #[test]
 fn ac_11_syntax_error_suppresses_missing_key_findings() {
     let sandbox = Sandbox::new("frontmatter_ac_11");
-    sandbox.write(".md-lint.toml", KEYS_1);
+    sandbox.write_config(KEYS_1);
     sandbox.write("a.md", "---\ntitle: [a\n---\n");
     assert_eq!(
         sandbox.run(&ARGS),

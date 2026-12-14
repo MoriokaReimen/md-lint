@@ -20,11 +20,12 @@ pub struct Sandbox {
 
 impl Sandbox {
     /// Creates a directory unique to `name` (use the test's name) and this process, holding
-    /// an empty `.md-lint.toml` (contract C-24: an AC that does not mention `.md-lint.toml`
-    /// assumes one exists, so a lint run creates no file and prints no `created` line).
+    /// `.md-lint.toml` = `target = ["**"]` (contract C-24: an AC that does not mention
+    /// `.md-lint.toml` assumes that file, so every file is linted, a lint run creates no file
+    /// and prints no `created` line).
     pub fn new(name: &str) -> Sandbox {
         let sandbox = Sandbox::empty(name);
-        sandbox.write(".md-lint.toml", "");
+        sandbox.write(".md-lint.toml", TARGET_ALL);
         sandbox
     }
 
@@ -47,6 +48,18 @@ impl Sandbox {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, content).unwrap();
         self
+    }
+
+    /// Writes the configuration text `config` of an acceptance criterion to `.md-lint.toml`,
+    /// read as contract C-43 says: `target = ["**"]` followed by `config`. Use it only for
+    /// text without a `target` key.
+    pub fn write_config(&self, config: impl AsRef<str>) -> &Sandbox {
+        self.write_config_at(".md-lint.toml", config)
+    }
+
+    /// [`Sandbox::write_config`] for the configuration file at the relative path `file`.
+    pub fn write_config_at(&self, file: &str, config: impl AsRef<str>) -> &Sandbox {
+        self.write(file, with_target(config.as_ref()))
     }
 
     /// Reads the relative path `file`; `None` when it does not exist.
@@ -80,6 +93,15 @@ impl Drop for Sandbox {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+/// The configuration line that selects every file (contract C-24, C-39).
+pub const TARGET_ALL: &str = "target = [\"**\"]\n";
+
+/// `config` as contract C-43 reads configuration text without a `target` key: the line
+/// `target = ["**"]` followed by `config`.
+pub fn with_target(config: &str) -> String {
+    format!("{TARGET_ALL}{config}")
 }
 
 /// A run with the given stdout, empty stderr and exit code. Stdout lines end with `\n`.

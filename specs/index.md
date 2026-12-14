@@ -39,3 +39,4 @@ A feature spec overrides one of them only by saying so.
 * [Terminal user interface](tui/requirement.md) - Interactive terminal mode for editing the configuration and its dictionary, choosing the files and directories to lint and running lint on the edited settings.
 * [Automatic fixing](auto-fix/requirement.md) - Option --fix edits the input files to repair the few findings that have exactly one safe repair, then reports the findings that are left.
 * [Default configuration file generation](init/requirement.md) - Option --init, or a finished lint run, writes the default .md-lint.toml when it does not exist yet.
+* [Lint targets in the configuration](target/requirement.md) - The configuration key target names the files and directories md-lint lints; the exclude key is gone.

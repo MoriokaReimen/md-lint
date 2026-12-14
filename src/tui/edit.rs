@@ -53,39 +53,36 @@ pub(super) fn set_key(doc: &mut DocumentMut, id: &str, key: &str, value: Option<
     }
 }
 
-/// The comment line above an `exclude` key added by saving (FR-82).
-const EXCLUDE_COMMENT: &str = "# Files that md-lint does not lint (paths as shown in the TUI).\n";
+/// The comment line above a `target` key added by saving (FR-82).
+const TARGET_COMMENT: &str =
+    "# Files and directories that md-lint lints (paths as shown in the TUI).\n";
 
-/// Sets the top-level `exclude` array to `exclude`, or removes the key when it is empty
+/// Sets the top-level `target` array to `target`, or removes the key when it is empty
 /// (FR-77, FR-82). An existing key is replaced in place, keeping its comments.
 ///
 /// A new key goes after the top-level values, before the first table. When it is the first
 /// line of the file, the text above the first table (the header of FR-70, a user's
 /// comments) moves above the key's FR-82 comment, so it stays at the top. The first table
 /// then starts with one empty line. Removing the key gives that text back.
-pub(super) fn set_exclude(doc: &mut DocumentMut, exclude: &[String]) {
-    if exclude.is_empty() {
-        if let Some((key, _)) = doc.remove_entry("exclude") {
+pub(super) fn set_target(doc: &mut DocumentMut, target: &[String]) {
+    if target.is_empty() {
+        if let Some((key, _)) = doc.remove_entry("target") {
             let prefix = raw_prefix(key.leaf_decor().prefix());
-            restore_leading(doc, &prefix.replacen(EXCLUDE_COMMENT, "", 1));
+            restore_leading(doc, &prefix.replacen(TARGET_COMMENT, "", 1));
         }
         return;
     }
-    let added = doc.get("exclude").is_none();
+    let added = doc.get("target").is_none();
     let leading = if added {
         take_leading(doc)
     } else {
         String::new()
     };
-    put(
-        doc.as_table_mut(),
-        "exclude",
-        Some(exclude.iter().collect()),
-    );
+    put(doc.as_table_mut(), "target", Some(target.iter().collect()));
     if added {
-        if let Some(mut key) = doc.key_mut("exclude") {
+        if let Some(mut key) = doc.key_mut("target") {
             key.leaf_decor_mut()
-                .set_prefix(format!("{leading}{EXCLUDE_COMMENT}"));
+                .set_prefix(format!("{leading}{TARGET_COMMENT}"));
         }
         space_first_table(doc);
     }
@@ -353,8 +350,8 @@ pub(super) fn order_created(doc: &mut DocumentMut, terms: &[Term]) {
             doc.insert(key, item);
         }
     }
-    // The preset terms may be the first table after an added `exclude` (FR-82).
-    if doc.contains_key("exclude") {
+    // The preset terms may be the first table after an added `target` (FR-82).
+    if doc.contains_key("target") {
         space_first_table(doc);
     }
 }

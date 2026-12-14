@@ -59,7 +59,7 @@ fn ac_4_bodies_below_min_chars_are_not_compared() {
 #[test]
 fn ac_5_min_chars_option_and_normalized_body() {
     let sandbox = Sandbox::new("duplicate_section_ac_5");
-    sandbox.write(".md-lint.toml", SMALL);
+    sandbox.write_config(SMALL);
     sandbox.write("a.md", "# A\n\nShort  text\n\n# B\n\nshort text\n");
     assert_eq!(
         sandbox.run(&ARGS),
@@ -73,7 +73,7 @@ fn ac_5_min_chars_option_and_normalized_body() {
 #[test]
 fn ac_6_similarity_option_lowers_the_limit() {
     let sandbox = Sandbox::new("duplicate_section_ac_6");
-    sandbox.write(".md-lint.toml", format!("{SMALL}similarity = 0.5\n"));
+    sandbox.write_config(format!("{SMALL}similarity = 0.5\n"));
     sandbox.write("a.md", AC_6_FILE);
     assert_eq!(
         sandbox.run(&ARGS),
@@ -87,7 +87,7 @@ fn ac_6_similarity_option_lowers_the_limit() {
 #[test]
 fn ac_7_below_default_similarity_is_not_reported() {
     let sandbox = Sandbox::new("duplicate_section_ac_7");
-    sandbox.write(".md-lint.toml", SMALL);
+    sandbox.write_config(SMALL);
     sandbox.write("a.md", AC_6_FILE);
     assert_eq!(sandbox.run(&ARGS), out("", 0));
 }

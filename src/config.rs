@@ -236,11 +236,11 @@ pub struct Config {
     pub terms: Vec<Term>,
     /// The top-level `[[acronyms]]` entries in file order (spec config-dictionary FR-2).
     pub acronyms: Vec<Acronym>,
-    /// The top-level `exclude` entries in file order, as written (contract C-39).
-    pub exclude: Vec<String>,
-    /// The compiled glob of each [`Config::exclude`] entry, in the same order; set by
+    /// The top-level `target` entries in file order, as written (contract C-39).
+    pub target: Vec<String>,
+    /// The compiled matcher of each [`Config::target`] entry, in the same order; set by
     /// [`Config::parse`].
-    pub(crate) exclude_globs: Vec<GlobMatcher>,
+    pub(crate) target_globs: Vec<TargetGlob>,
 }
 
 impl Default for Config {
@@ -255,8 +255,8 @@ impl Default for Config {
             dir: PathBuf::new(),
             terms: Vec::new(),
             acronyms: Vec::new(),
-            exclude: Vec::new(),
-            exclude_globs: Vec::new(),
+            target: Vec::new(),
+            target_globs: Vec::new(),
         }
     }
 }
@@ -289,49 +289,52 @@ impl Config {
         Ok(config)
     }
 
-    /// True when the file displayed as `path` (contract C-6) is excluded: `path` with every
-    /// leading `./` removed matches the glob pattern of an entry of [`Config::exclude`] with
-    /// every leading `./` removed (contract C-39). No other normalization is done.
-    pub fn excludes(&self, path: &str) -> bool {
+    /// True when [`Config::target`] selects the file displayed as `path` (contract C-6,
+    /// C-39). With `<p>` = `path` with every leading `./` removed and `<e>` = an entry with
+    /// every leading `./` and then every trailing `/` removed, an entry selects the file when
+    /// `<p>` matches the glob `<e>`, or matches the glob `<e>/**` (a directory entry selects
+    /// every file below it), or `<e>` is `.` or empty. No entry selects nothing.
+    pub fn selects(&self, path: &str) -> bool {
         let path = trim_dot_slash(path);
-        self.exclude_globs.iter().any(|glob| glob.is_match(path))
+        self.target_globs.iter().any(|glob| glob.is_match(path))
     }
 
-    /// The first [`Config::exclude`] entry that matches the file displayed as `path` and,
+    /// The first [`Config::target`] entry that selects the file displayed as `path` and,
     /// with every leading `./` removed, differs from the file's own entry
-    /// ([`exclude_entry`]) and from every entry of `besides`, or `None` (spec tui FR-85).
-    /// `besides` holds the directory entries ([`exclude_dir_entry`]) that do not count.
-    pub fn excluding_pattern(&self, path: &str, besides: &[String]) -> Option<&str> {
-        let own = exclude_entry(path);
+    /// ([`target_entry`]) and from every entry of `besides`, or `None` (spec tui FR-85,
+    /// FR-87). `besides` holds the directory entries ([`target_dir_entry`]) that do not
+    /// count.
+    pub fn selecting_pattern(&self, path: &str, besides: &[String]) -> Option<&str> {
+        let own = target_entry(path);
         let path = trim_dot_slash(path);
         let counts = |entry: &str| entry != own && !besides.iter().any(|skip| skip == entry);
-        self.exclude
+        self.target
             .iter()
-            .zip(&self.exclude_globs)
+            .zip(&self.target_globs)
             .find(|(entry, glob)| counts(trim_dot_slash(entry)) && glob.is_match(path))
             .map(|(entry, _)| entry.as_str())
     }
 
-    /// Applies one top-level key: `rules`, `terms`, `acronyms` or `exclude` (contract C-26).
+    /// Applies one top-level key: `rules`, `terms`, `acronyms` or `target` (contract C-26).
     fn apply_top(&mut self, key: &str, value: &Value) -> Result<(), String> {
         match key {
             "rules" => self.apply_rules(value)?,
             "terms" => self.terms = entries(value, "terms", parse_term)?,
             "acronyms" => self.acronyms = entries(value, "acronyms", parse_acronym)?,
-            "exclude" => self.apply_exclude(value)?,
+            "target" => self.apply_target(value)?,
             _ => return Err(format!("unknown key '{key}'")),
         }
         Ok(())
     }
 
-    /// Applies the top-level `exclude` array and compiles its patterns (contract C-39 to
+    /// Applies the top-level `target` array and compiles its patterns (contract C-39 to
     /// C-41).
-    fn apply_exclude(&mut self, value: &Value) -> Result<(), String> {
-        self.exclude = parse_exclude(value)?;
-        self.exclude_globs = self
-            .exclude
+    fn apply_target(&mut self, value: &Value) -> Result<(), String> {
+        self.target = parse_target(value)?;
+        self.target_globs = self
+            .target
             .iter()
-            .map(|entry| compile_glob(entry))
+            .map(|entry| TargetGlob::new(entry))
             .collect::<Result<_, _>>()?;
         Ok(())
     }
@@ -361,7 +364,7 @@ impl Config {
     }
 }
 
-/// `path` with every leading `./` removed, as `exclude` entries and displayed paths are
+/// `path` with every leading `./` removed, as `target` entries and displayed paths are
 /// compared (contract C-39). `"././a.md"` gives `"a.md"`; a lone `/` or `.` stays.
 pub fn trim_dot_slash(mut path: &str) -> &str {
     while let Some(rest) = path.strip_prefix("./") {
@@ -370,10 +373,10 @@ pub fn trim_dot_slash(mut path: &str) -> &str {
     path
 }
 
-/// The `exclude` entry that matches only the file displayed as `path` (spec tui FR-77):
+/// The `target` entry that selects only the file displayed as `path` (spec tui FR-77):
 /// `path` with every leading `./` removed and a `\` before each of `*`, `?`, `[`, `]`,
 /// `{`, `}` and `\`. `"./[x].md"` gives `"\[x\].md"`.
-pub fn exclude_entry(path: &str) -> String {
+pub fn target_entry(path: &str) -> String {
     let mut entry = String::new();
     for c in trim_dot_slash(path).chars() {
         if matches!(c, '*' | '?' | '[' | ']' | '{' | '}' | '\\') {
@@ -384,34 +387,63 @@ pub fn exclude_entry(path: &str) -> String {
     entry
 }
 
-/// The `exclude` entry of a directory (spec tui FR-87): `<prefix>**`, which matches every
-/// file inside the directory and no other file (contract C-39).
-///
-/// `prefix` is the part of the displayed path (contract C-6) of the files inside the
-/// directory up to and including the `/` after the directory. Every leading `./` is
-/// removed and the rest is escaped as in [`exclude_entry`]. `"./docs/"` gives
+/// The `target` entry of a directory (spec tui FR-87): `<prefix>**`, which selects every
+/// file inside the directory and no other file (contract C-39). `prefix` is the displayed
+/// path of the files inside up to and including the `/` after the directory; every leading
+/// `./` is removed and the rest is escaped as in [`target_entry`]. `"./docs/"` gives
 /// `"docs/**"`, `"./"` gives `"**"` and `"d[1]/"` gives `"d\[1\]/**"`.
-pub fn exclude_dir_entry(prefix: &str) -> String {
-    exclude_entry(prefix) + "**"
+pub fn target_dir_entry(prefix: &str) -> String {
+    target_entry(prefix) + "**"
 }
 
-/// Compiles one `exclude` entry, leading `./` removed, as a glob pattern (contract C-39):
-/// `*` and `?` stay within one path segment and `\` escapes on every platform.
-///
-/// # Errors
-/// Returns `invalid pattern in 'exclude': '<entry>'` for an invalid pattern (contract C-41).
-fn compile_glob(entry: &str) -> Result<GlobMatcher, String> {
-    GlobBuilder::new(trim_dot_slash(entry))
+/// The compiled form of one `target` entry (contract C-39).
+#[derive(Clone)]
+pub(crate) enum TargetGlob {
+    /// The entry is `.` or empty after trimming: it selects every file.
+    All,
+    /// The glob `<e>` and the glob `<e>/**` of the trimmed entry `<e>`.
+    Pattern(GlobMatcher, GlobMatcher),
+}
+
+impl TargetGlob {
+    /// Compiles `entry`: every leading `./` and then every trailing `/` is removed.
+    ///
+    /// # Errors
+    /// Returns `invalid pattern in 'target': '<entry>'` for an invalid pattern (contract
+    /// C-41).
+    fn new(entry: &str) -> Result<TargetGlob, String> {
+        let trimmed = trim_dot_slash(entry).trim_end_matches('/');
+        if trimmed.is_empty() || trimmed == "." {
+            return Ok(TargetGlob::All);
+        }
+        let invalid = |_| format!("invalid pattern in 'target': '{entry}'");
+        let file = compile_glob(trimmed).map_err(invalid)?;
+        let below = compile_glob(&format!("{trimmed}/**")).map_err(invalid)?;
+        Ok(TargetGlob::Pattern(file, below))
+    }
+
+    /// True when `path`, leading `./` already removed, is selected by this entry.
+    fn is_match(&self, path: &str) -> bool {
+        match self {
+            TargetGlob::All => true,
+            TargetGlob::Pattern(file, below) => file.is_match(path) || below.is_match(path),
+        }
+    }
+}
+
+/// Compiles one glob pattern (contract C-39): `*` and `?` stay within one path segment
+/// and `\` escapes on every platform.
+fn compile_glob(pattern: &str) -> Result<GlobMatcher, globset::Error> {
+    GlobBuilder::new(pattern)
         .literal_separator(true)
         .backslash_escape(true)
         .build()
         .map(|glob| glob.compile_matcher())
-        .map_err(|_| format!("invalid pattern in 'exclude': '{entry}'"))
 }
 
-/// Parses the top-level `exclude` value: an array of strings (contract C-39, C-40).
-fn parse_exclude(value: &Value) -> Result<Vec<String>, String> {
-    let not_strings = || wrong_type("exclude", "array of strings");
+/// Parses the top-level `target` value: an array of strings (contract C-39, C-40).
+fn parse_target(value: &Value) -> Result<Vec<String>, String> {
+    let not_strings = || wrong_type("target", "array of strings");
     let items = value.as_array().ok_or_else(not_strings)?;
     items
         .iter()
@@ -665,176 +697,283 @@ mod tests {
     }
 
     #[test]
-    fn c_39_parse_reads_exclude_in_file_order() {
-        let config = Config::parse("exclude = [\"./a.md\", \"docs/b.md\"]\n").unwrap();
-        assert_eq!(config.exclude, ["./a.md", "docs/b.md"]);
-        assert!(Config::parse("").unwrap().exclude.is_empty());
-        assert!(Config::parse("exclude = []\n").unwrap().exclude.is_empty());
-        let both = Config::parse("exclude = [\"a.md\"]\n[rules.word-lint]\nenabled = false\n");
-        assert_eq!(both.unwrap().exclude, ["a.md"]);
-        let crlf = Config::parse("exclude = [\"a.md\"]\r\n").unwrap();
-        assert_eq!(crlf.exclude, ["a.md"]);
+    fn c_39_parse_reads_target_in_file_order() {
+        let config = Config::parse("target = [\"./a.md\", \"docs/\"]\n").unwrap();
+        assert_eq!(config.target, ["./a.md", "docs/"]);
+        assert!(Config::parse("").unwrap().target.is_empty());
+        assert!(Config::parse("target = []\n").unwrap().target.is_empty());
+        let both = Config::parse("target = [\"a.md\"]\n[rules.word-lint]\nenabled = false\n");
+        assert_eq!(both.unwrap().target, ["a.md"]);
+        let crlf = Config::parse("target = [\"a.md\"]\r\n").unwrap();
+        assert_eq!(crlf.target, ["a.md"]);
+        let no_newline = Config::parse("target = [\"a.md\"]").unwrap();
+        assert_eq!(no_newline.target, ["a.md"]);
     }
 
-    /// A configuration with `exclude` = `entries`, built through [`Config::parse`] so any
+    #[test]
+    fn target_fr_4_exclude_is_an_unknown_key() {
+        assert_eq!(
+            Config::parse("exclude = [\"a.md\"]\n").err().as_deref(),
+            Some("unknown key 'exclude'")
+        );
+        assert_eq!(
+            Config::parse("target = [\"**\"]\nexclude = []\n")
+                .err()
+                .as_deref(),
+            Some("unknown key 'exclude'")
+        );
+    }
+
+    /// A configuration with `target` = `entries`, built through [`Config::parse`] so any
     /// compiled form of the patterns is set up as in a real run.
-    fn excluding(entries: &[&str]) -> Config {
+    fn targeting(entries: &[&str]) -> Config {
         let quoted: Vec<String> = entries
             .iter()
             .map(|entry| Value::String(entry.to_string()).to_string())
             .collect();
-        let text = format!("exclude = [{}]\n", quoted.join(", "));
+        let text = format!("target = [{}]\n", quoted.join(", "));
         Config::parse(&text).unwrap_or_else(|error| panic!("{text:?}: {error}"))
     }
 
     #[test]
-    fn c_39_excludes_ignores_leading_dot_slashes_on_both_sides() {
-        let config = excluding(&["./a.md", "docs/b.md", "././c.md"]);
-        assert!(config.excludes("a.md"));
-        assert!(config.excludes("./a.md"));
-        assert!(config.excludes("././a.md"));
-        assert!(config.excludes("docs/b.md"));
-        assert!(config.excludes("./docs/b.md"));
-        assert!(config.excludes("c.md"));
-        assert!(!config.excludes("b.md"));
-        assert!(!config.excludes("docs/a.md"));
+    fn c_39_no_target_selects_nothing() {
+        let none = Config::parse("").unwrap();
+        assert!(!none.selects("a.md"));
+        assert!(!none.selects("./a.md"));
+        assert!(!none.selects("docs/b.md"));
+        assert!(!Config::default().selects("a.md"));
+        let empty = targeting(&[]);
+        assert!(!empty.selects("a.md"));
+        assert!(!empty.selects("./docs/b.md"));
     }
 
     #[test]
-    fn c_39_entry_without_glob_characters_matches_only_the_identical_path() {
-        let config = excluding(&["docs", "x/../a.md", "d/"]);
-        assert!(config.excludes("docs"));
-        assert!(!config.excludes("docs/b.md"));
-        assert!(!config.excludes("a.md"));
-        assert!(!config.excludes("d/e.md"));
-        assert!(!excluding(&[]).excludes("a.md"));
-        assert!(!excluding(&[""]).excludes("a.md"));
+    fn c_39_selects_ignores_leading_dot_slashes_on_both_sides() {
+        let config = targeting(&["./a.md", "docs/b.md", "././c.md"]);
+        assert!(config.selects("a.md"));
+        assert!(config.selects("./a.md"));
+        assert!(config.selects("././a.md"));
+        assert!(config.selects("docs/b.md"));
+        assert!(config.selects("./docs/b.md"));
+        assert!(config.selects("c.md"));
+        assert!(!config.selects("b.md"));
+        assert!(!config.selects("docs/a.md"));
+    }
+
+    #[test]
+    fn c_39_file_entry_selects_only_the_identical_path() {
+        let config = targeting(&["a.md", "x/../d.md"]);
+        assert!(config.selects("a.md"));
+        assert!(!config.selects("docs/a.md"));
+        assert!(!config.selects("a.mdx"));
+        // No other path normalization is done.
+        assert!(config.selects("x/../d.md"));
+        assert!(!config.selects("d.md"));
         // Only a leading `./` is removed, not a `/` or a `.` alone.
-        assert!(!excluding(&["/a.md"]).excludes("a.md"));
-        assert!(!excluding(&[".a.md"]).excludes("a.md"));
+        assert!(!targeting(&["/a.md"]).selects("a.md"));
+        assert!(!targeting(&[".a.md"]).selects("a.md"));
         // Matching is case-sensitive.
-        assert!(!excluding(&["A.md"]).excludes("a.md"));
+        assert!(!targeting(&["A.md"]).selects("a.md"));
+    }
+
+    #[test]
+    fn target_fr_3_directory_entry_selects_every_file_below_it() {
+        let config = targeting(&["docs"]);
+        assert!(config.selects("docs/b.md"));
+        assert!(config.selects("./docs/b.md"));
+        assert!(config.selects("./docs/sub/c.md"));
+        assert!(!config.selects("a.md"));
+        assert!(!config.selects("docs.md"));
+        assert!(!config.selects("docsx/b.md"));
+        assert!(!config.selects("a/docs/b.md"));
+        let nested = targeting(&["./docs/sub"]);
+        assert!(nested.selects("./docs/sub/c.md"));
+        assert!(!nested.selects("./docs/b.md"));
+    }
+
+    #[test]
+    fn target_fr_3_trailing_slashes_are_removed_from_an_entry() {
+        for entry in ["docs/", "docs//", "./docs/"] {
+            let config = targeting(&[entry]);
+            assert!(config.selects("./docs/b.md"), "{entry}");
+            assert!(config.selects("docs/sub/c.md"), "{entry}");
+            assert!(!config.selects("./a.md"), "{entry}");
+            assert!(!config.selects("./docsx/b.md"), "{entry}");
+        }
+    }
+
+    #[test]
+    fn c_39_dot_or_empty_entry_selects_every_file() {
+        for entry in [".", "./", "", "././"] {
+            let config = targeting(&[entry]);
+            assert!(config.selects("a.md"), "{entry:?}");
+            assert!(config.selects("./a.md"), "{entry:?}");
+            assert!(config.selects("./docs/sub/c.md"), "{entry:?}");
+            assert!(config.selects("./.docs/b.md"), "{entry:?}");
+        }
+        // `..` is neither `.` nor empty.
+        assert!(!targeting(&[".."]).selects("./a.md"));
     }
 
     #[test]
     fn c_39_braces_match_either_alternative() {
-        let braces = excluding(&["{a,b}.md"]);
-        assert!(braces.excludes("a.md"));
-        assert!(braces.excludes("./b.md"));
-        assert!(!braces.excludes("c.md"));
-        assert!(!braces.excludes("{a,b}.md"));
+        let braces = targeting(&["{a,b}.md"]);
+        assert!(braces.selects("a.md"));
+        assert!(braces.selects("./b.md"));
+        assert!(!braces.selects("c.md"));
+        assert!(!braces.selects("{a,b}.md"));
     }
 
     #[test]
     fn c_39_star_matches_within_one_segment() {
-        let config = excluding(&["*.md"]);
-        assert!(config.excludes("a.md"));
-        assert!(config.excludes("./a.md"));
-        assert!(config.excludes("todo-20261213T102030.md"));
-        assert!(config.excludes(".md"));
-        assert!(!config.excludes("docs/b.md"));
-        assert!(!config.excludes("./docs/b.md"));
-        assert!(!config.excludes("a.txt"));
-        let docs = excluding(&["docs/*.md"]);
-        assert!(docs.excludes("docs/b.md"));
-        assert!(docs.excludes("./docs/b.md"));
-        assert!(!docs.excludes("docs/sub/c.md"));
-        assert!(!docs.excludes("b.md"));
-        let todo = excluding(&["todo-*.md"]);
-        assert!(todo.excludes("todo-20261213T102030.md"));
-        assert!(todo.excludes("./todo-20261213T102030.md"));
-        assert!(!todo.excludes("todo.md"));
-        assert!(!todo.excludes("docs/todo-20261213T102030.md"));
+        let config = targeting(&["*.md"]);
+        assert!(config.selects("a.md"));
+        assert!(config.selects("./a.md"));
+        assert!(config.selects(".md"));
+        assert!(!config.selects("docs/b.md"));
+        assert!(!config.selects("./docs/b.md"));
+        assert!(!config.selects("a.txt"));
+        let docs = targeting(&["docs/*.md"]);
+        assert!(docs.selects("docs/b.md"));
+        assert!(docs.selects("./docs/b.md"));
+        assert!(!docs.selects("docs/sub/c.md"));
+        assert!(!docs.selects("b.md"));
+        // `*` also matches a directory name, so `*/**` selects the files below it.
+        let star = targeting(&["*"]);
+        assert!(star.selects("a.md"));
+        assert!(star.selects("./docs/sub/c.md"));
     }
 
     #[test]
     fn c_39_double_star_matches_across_directories() {
-        let config = excluding(&["docs/**/c.md"]);
-        assert!(config.excludes("docs/c.md"));
-        assert!(config.excludes("docs/sub/c.md"));
-        assert!(config.excludes("./docs/a/b/c.md"));
-        assert!(!config.excludes("c.md"));
-        assert!(!config.excludes("other/sub/c.md"));
-        assert!(!config.excludes("docs/sub/d.md"));
-        let any = excluding(&["**/c.md"]);
-        assert!(any.excludes("c.md"));
-        assert!(any.excludes("./c.md"));
-        assert!(any.excludes("a/b/c.md"));
-        assert!(!any.excludes("a/b/d.md"));
-        let tree = excluding(&["docs/**"]);
-        assert!(tree.excludes("docs/b.md"));
-        assert!(tree.excludes("./docs/sub/c.md"));
-        assert!(!tree.excludes("a.md"));
+        let config = targeting(&["docs/**/c.md"]);
+        assert!(config.selects("docs/c.md"));
+        assert!(config.selects("docs/sub/c.md"));
+        assert!(config.selects("./docs/a/b/c.md"));
+        assert!(!config.selects("c.md"));
+        assert!(!config.selects("other/sub/c.md"));
+        assert!(!config.selects("docs/sub/d.md"));
+        let any = targeting(&["**/c.md"]);
+        assert!(any.selects("c.md"));
+        assert!(any.selects("./c.md"));
+        assert!(any.selects("a/b/c.md"));
+        assert!(!any.selects("a/b/d.md"));
+        let all = targeting(&["**"]);
+        assert!(all.selects("a.md"));
+        assert!(all.selects("./docs/sub/c.md"));
+        let tree = targeting(&["docs/**"]);
+        assert!(tree.selects("docs/b.md"));
+        assert!(tree.selects("./docs/sub/c.md"));
+        assert!(!tree.selects("a.md"));
     }
 
     #[test]
     fn c_39_question_mark_matches_one_character_within_a_segment() {
-        let config = excluding(&["?.md", "a?b.md"]);
-        assert!(config.excludes("a.md"));
-        assert!(config.excludes("./b.md"));
-        assert!(config.excludes("axb.md"));
-        assert!(!config.excludes("ab.md"));
-        assert!(!config.excludes(".md"));
-        assert!(!config.excludes("a/b.md"));
-        assert!(!config.excludes("d/a.md"));
+        let config = targeting(&["?.md", "a?b.md"]);
+        assert!(config.selects("a.md"));
+        assert!(config.selects("./b.md"));
+        assert!(config.selects("axb.md"));
+        assert!(!config.selects("ab.md"));
+        assert!(!config.selects(".md"));
+        assert!(!config.selects("a/b.md"));
+        assert!(!config.selects("d/a.md"));
     }
 
     #[test]
     fn c_39_brackets_are_a_character_class() {
-        let config = excluding(&["[ab].md", "n[0-9].md"]);
-        assert!(config.excludes("a.md"));
-        assert!(config.excludes("b.md"));
-        assert!(config.excludes("./n7.md"));
-        assert!(!config.excludes("c.md"));
-        assert!(!config.excludes("[ab].md"));
-        assert!(!config.excludes("nx.md"));
-        assert!(!config.excludes("n10.md"));
+        let config = targeting(&["[ab].md", "n[0-9].md"]);
+        assert!(config.selects("a.md"));
+        assert!(config.selects("b.md"));
+        assert!(config.selects("./n7.md"));
+        assert!(!config.selects("c.md"));
+        assert!(!config.selects("[ab].md"));
+        assert!(!config.selects("nx.md"));
+        assert!(!config.selects("n10.md"));
     }
 
     #[test]
     fn c_39_backslash_escapes_the_next_character() {
-        let star = excluding(&["\\*.md"]);
-        assert!(star.excludes("*.md"));
-        assert!(!star.excludes("a.md"));
-        let question = excluding(&["a\\?.md"]);
-        assert!(question.excludes("a?.md"));
-        assert!(!question.excludes("ab.md"));
-        let bracket = excluding(&["\\[a].md"]);
-        assert!(bracket.excludes("[a].md"));
-        assert!(!bracket.excludes("a.md"));
+        let star = targeting(&["\\*.md"]);
+        assert!(star.selects("*.md"));
+        assert!(!star.selects("a.md"));
+        let question = targeting(&["a\\?.md"]);
+        assert!(question.selects("a?.md"));
+        assert!(!question.selects("ab.md"));
+        let bracket = targeting(&["\\[a].md"]);
+        assert!(bracket.selects("[a].md"));
+        assert!(!bracket.selects("a.md"));
+    }
+
+    #[test]
+    fn c_39_any_matching_entry_selects_the_file() {
+        let config = targeting(&["./*.md", "docs/**/c.md"]);
+        assert!(config.selects("./a.md"));
+        assert!(config.selects("./docs/sub/c.md"));
+        assert!(!config.selects("./docs/b.md"));
     }
 
     #[test]
     fn c_41_invalid_pattern_makes_the_config_invalid() {
         for entry in ["[a.md", "docs/[b.md", "a\\"] {
-            let text = format!("exclude = [\"a.md\", {}]\n", Value::String(entry.into()));
+            let text = format!("target = [\"a.md\", {}]\n", Value::String(entry.into()));
             assert_eq!(
                 Config::parse(&text).err(),
-                Some(format!("invalid pattern in 'exclude': '{entry}'")),
+                Some(format!("invalid pattern in 'target': '{entry}'")),
                 "{text:?}"
             );
         }
-        // The TOML text of AC-62.
+        // The TOML text of spec target AC-9.
         assert_eq!(
-            Config::parse("exclude = [\"[a.md\"]\n").err().as_deref(),
-            Some("invalid pattern in 'exclude': '[a.md'")
+            Config::parse("target = [\"[a.md\"]\n").err().as_deref(),
+            Some("invalid pattern in 'target': '[a.md'")
         );
     }
 
     #[test]
-    fn c_40_exclude_must_be_an_array_of_strings() {
-        let detail = "invalid value for 'exclude': expected array of strings".to_string();
+    fn c_40_target_must_be_an_array_of_strings() {
+        let detail = "invalid value for 'target': expected array of strings".to_string();
         for text in [
-            "exclude = \"a.md\"\n",
-            "exclude = [1]\n",
-            "exclude = [\"a.md\", 1]\n",
-            "exclude = [[\"a.md\"]]\n",
-            "[exclude]\n",
+            "target = \"a.md\"\n",
+            "target = [1]\n",
+            "target = [\"a.md\", 1]\n",
+            "target = [[\"a.md\"]]\n",
+            "[target]\n",
         ] {
             assert_eq!(Config::parse(text).err(), Some(detail.clone()), "{text:?}");
         }
     }
 
+    #[test]
+    fn tui_fr_85_selecting_pattern_skips_the_own_entry_and_besides() {
+        let config = targeting(&["b.md", "?.md", "*.md"]);
+        assert_eq!(config.selecting_pattern("./a.md", &[]), Some("?.md"));
+        assert_eq!(config.selecting_pattern("./b.md", &[]), Some("?.md"));
+        assert_eq!(config.selecting_pattern("./c.txt", &[]), None);
+        let own = targeting(&["./a.md", "a.md"]);
+        assert_eq!(own.selecting_pattern("./a.md", &[]), None);
+        let dirs = targeting(&["docs/**", "docs/*.md"]);
+        let besides = ["docs/**".to_string()];
+        assert_eq!(
+            dirs.selecting_pattern("./docs/b.md", &besides),
+            Some("docs/*.md")
+        );
+        assert_eq!(dirs.selecting_pattern("./docs/b.md", &[]), Some("docs/**"));
+        // A directory entry selects the files below it (contract C-39).
+        let dir = targeting(&["docs"]);
+        assert_eq!(dir.selecting_pattern("./docs/sub/c.md", &[]), Some("docs"));
+        assert_eq!(Config::default().selecting_pattern("a.md", &[]), None);
+    }
+
+    #[test]
+    fn tui_fr_77_target_entry_escapes_glob_characters_and_drops_dot_slash() {
+        assert_eq!(target_entry("a.md"), "a.md");
+        assert_eq!(target_entry("././docs/b.md"), "docs/b.md");
+        assert_eq!(target_entry("./[x].md"), r"\[x\].md");
+        assert_eq!(target_entry(r"./a*?{}\b.md"), r"a\*\?\{\}\\b.md");
+        let config = targeting(&[&target_entry("./[x].md")]);
+        assert!(config.selects("./[x].md"));
+        assert!(!config.selects("./x.md"));
+    }
     #[test]
     fn c_10_empty_text_is_all_defaults() {
         let config = Config::parse("").unwrap();
@@ -1195,47 +1334,47 @@ mod tests {
         }
     }
 
-    // --- spec tui FR-87: the `exclude` entry of a directory ---
+    // --- spec tui FR-87: the `target` entry of a directory ---
 
     #[test]
     fn tui_fr_87_dir_entry_is_the_prefix_followed_by_two_stars() {
-        assert_eq!(exclude_dir_entry("docs/"), "docs/**");
-        assert_eq!(exclude_dir_entry("docs/sub/"), "docs/sub/**");
+        assert_eq!(target_dir_entry("docs/"), "docs/**");
+        assert_eq!(target_dir_entry("docs/sub/"), "docs/sub/**");
     }
 
     #[test]
     fn tui_fr_87_dir_entry_drops_every_leading_dot_slash() {
-        assert_eq!(exclude_dir_entry("./"), "**");
-        assert_eq!(exclude_dir_entry("././"), "**");
-        assert_eq!(exclude_dir_entry("./docs/"), "docs/**");
-        assert_eq!(exclude_dir_entry("././docs/"), "docs/**");
+        assert_eq!(target_dir_entry("./"), "**");
+        assert_eq!(target_dir_entry("././"), "**");
+        assert_eq!(target_dir_entry("./docs/"), "docs/**");
+        assert_eq!(target_dir_entry("././docs/"), "docs/**");
         // Only leading `./` is removed; a dot directory keeps its name.
-        assert_eq!(exclude_dir_entry("./.docs/"), ".docs/**");
-        assert_eq!(exclude_dir_entry("docs/./sub/"), "docs/./sub/**");
+        assert_eq!(target_dir_entry("./.docs/"), ".docs/**");
+        assert_eq!(target_dir_entry("docs/./sub/"), "docs/./sub/**");
     }
 
     #[test]
     fn tui_fr_87_dir_entry_escapes_glob_characters() {
-        assert_eq!(exclude_dir_entry("d[1]/"), r"d\[1\]/**");
-        assert_eq!(exclude_dir_entry(r"./a*?{}\b/"), r"a\*\?\{\}\\b/**");
+        assert_eq!(target_dir_entry("d[1]/"), r"d\[1\]/**");
+        assert_eq!(target_dir_entry(r"./a*?{}\b/"), r"a\*\?\{\}\\b/**");
     }
 
     #[test]
-    fn tui_fr_87_dir_entry_matches_only_the_files_inside_the_directory() {
-        let entry = exclude_dir_entry("./d[1]/");
-        let config = Config::parse(&format!("exclude = ['{entry}']\n")).unwrap();
-        assert!(config.excludes("./d[1]/a.md"));
-        assert!(config.excludes("d[1]/sub/b.md"));
-        assert!(!config.excludes("./d1/a.md"));
-        assert!(!config.excludes("./d[1].md"));
-        assert!(!config.excludes("./x/d[1]/a.md"));
+    fn tui_fr_87_dir_entry_selects_only_the_files_inside_the_directory() {
+        let entry = target_dir_entry("./d[1]/");
+        let config = Config::parse(&format!("target = ['{entry}']\n")).unwrap();
+        assert!(config.selects("./d[1]/a.md"));
+        assert!(config.selects("d[1]/sub/b.md"));
+        assert!(!config.selects("./d1/a.md"));
+        assert!(!config.selects("./d[1].md"));
+        assert!(!config.selects("./x/d[1]/a.md"));
     }
 
     #[test]
-    fn tui_fr_87_dir_entry_of_the_dot_target_matches_every_file() {
-        let entry = exclude_dir_entry("./");
-        let config = Config::parse(&format!("exclude = ['{entry}']\n")).unwrap();
-        assert!(config.excludes("./a.md"));
-        assert!(config.excludes("./docs/sub/c.md"));
+    fn tui_fr_87_dir_entry_of_the_dot_target_selects_every_file() {
+        let entry = target_dir_entry("./");
+        let config = Config::parse(&format!("target = ['{entry}']\n")).unwrap();
+        assert!(config.selects("./a.md"));
+        assert!(config.selects("./docs/sub/c.md"));
     }
 }

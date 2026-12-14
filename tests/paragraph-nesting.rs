@@ -12,7 +12,7 @@ fn lint(name: &str, config: &str, markdown: &str) -> Run {
     let sandbox = Sandbox::new(name);
     sandbox.write("a.md", markdown);
     if !config.is_empty() {
-        sandbox.write(".md-lint.toml", config);
+        sandbox.write_config(config);
     }
     sandbox.run(ARGS)
 }
