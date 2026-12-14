@@ -3,7 +3,7 @@ type: Requirement
 title: Automatic fixing
 description: Option --fix edits the input files to repair the few findings that have exactly one safe repair, then reports the findings that are left.
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: "2026-12-14T00:00:00Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-14T08:21:27Z" }
 ---
 
 # Automatic fixing
@@ -11,14 +11,17 @@ generated: { by: claude-code/claude-opus-5-5, at: "2026-12-14T00:00:00Z" }
 ## Summary
 Option `--fix`. Some findings have exactly one repair that cannot change the meaning of the text.
 With `--fix`, md-lint makes those repairs in the input files and then lints the files as usual, so the output lists only what is left for the writer.
-Only three kinds of finding are fixed; every other finding is reported unchanged. The TUI starts the same fixes with a key (spec [tui](../tui/requirement.md) FR-88 to FR-90).
+Only six kinds of finding are fixed; every other finding is reported unchanged. The TUI starts the same fixes with a key (spec [tui](../tui/requirement.md) FR-88 to FR-90).
 
 ## Functional Requirements
-- FR-1: With `--fix`, a lint run first fixes the input files (FR-2 to FR-8) and then lints them as a run without `--fix` does. Stdout, the TODO file (spec [todo-output](../todo-output/requirement.md)) and the exit code describe the files after fixing.
-- FR-2: A fix is made only for a finding that the same run without `--fix` would report, and only when the finding is one of these three kinds:
+- FR-1: With `--fix`, a lint run first fixes the input files (FR-2 to FR-8, FR-13 to FR-16) and then lints them as a run without `--fix` does. Stdout, the TODO file (spec [todo-output](../todo-output/requirement.md)) and the exit code describe the files after fixing.
+- FR-2: A fix is made only for a finding that the same run without `--fix` would report, and only when the finding is one of these six kinds:
   - a variant of a term (spec [word-lint](../word-lint/requirement.md) FR-4);
   - a run of blank lines (spec [markup-noise](../markup-noise/requirement.md) FR-1);
-  - `#` characters not followed by a space (spec [syntax-lint](../syntax-lint/requirement.md) FR-2).
+  - `#` characters not followed by a space (spec [syntax-lint](../syntax-lint/requirement.md) FR-2);
+  - a malformed task list marker (spec [gfm-lint](../gfm-lint/requirement.md) FR-1);
+  - a task list marker not followed by a space (spec [gfm-lint](../gfm-lint/requirement.md) FR-2);
+  - a bare URL (spec [gfm-lint](../gfm-lint/requirement.md) FR-4).
 
   A finding of a rule that does not run (contract C-11, C-26, C-28) and a finding in a file that `target` does not select (contract C-39) are not fixed.
 - FR-3: The fix of a term variant replaces the variant at the finding's position with the preferred term.
@@ -31,6 +34,10 @@ Only three kinds of finding are fixed; every other finding is reported unchanged
 - FR-10: When a fixed file cannot be written, md-lint prints `md-lint: <path>: <reason>` to stderr, where `<reason>` is the operating system's error description without an `(os error N)` suffix. The file is then linted as it is on disk, the other files are still fixed and linted, and the exit code is 2.
 - FR-11: `--fix` together with `--init` or `--list-rules` changes no input file.
 - FR-12: A term variant inside a URL or an email address is not fixed, and its finding is reported. A variant is inside one when the run of non-whitespace characters around it on its line contains `://` or `@`.
+- FR-13: The fix of a malformed task list marker replaces the marker with `[x]` when it contains `x`, with `[X]` when it contains `X`, and with `[ ]` otherwise.
+- FR-14: The fix of a task list marker not followed by a space inserts one space directly after the marker.
+- FR-15: The fix of a bare URL inserts `<` directly before the URL and `>` directly after it.
+- FR-16: A bare URL that contains a character outside ASCII, a `\`, a `&`, a `>` or a `|` is not fixed, and its finding is reported.
 
 ## Acceptance Criteria
 In these criteria `<terms>` stands for the configuration `"[[terms]]\npreferred = \"GitHub\"\nvariants = [\"Github\"]\n"` in `.md-lint.toml`.
@@ -70,6 +77,11 @@ In these criteria `<terms>` stands for the configuration `"[[terms]]\npreferred 
   - stdout is the three lines `a.md:3:26: warning: 'Github' should be 'GitHub' [word-lint]`, `a.md:3:60: warning: 'Github' should be 'GitHub' [word-lint]` and `a.md:3:74: warning: 'Github' should be 'GitHub' [word-lint]`;
   - stderr is `md-lint: fixed a.md (1 fixes)`;
   - exit code is 0.
+- AC-17 (FR-13, FR-14): Given an empty `.md-lint.toml` and `a.md` = `"- [] a\n- [ X ] b\n- [ x] c\n- [x]d\n"`, when `md-lint --fix --rule gfm-lint a.md`, then `a.md` is `"- [ ] a\n- [X] b\n- [x] c\n- [x] d\n"`, stdout is empty, stderr is `md-lint: fixed a.md (4 fixes)` and exit code is 0.
+- AC-18 (FR-15): Given an empty `.md-lint.toml` and `a.md` = `"See https://example.com/a. And (https://example.com/b) too.\n"`, when `md-lint --fix --rule gfm-lint a.md`, then `a.md` is `"See <https://example.com/a>. And (<https://example.com/b>) too.\n"`, stdout is empty, stderr is `md-lint: fixed a.md (2 fixes)` and exit code is 0.
+- AC-19 (FR-16): Given an empty `.md-lint.toml` and `a.md` = `"See https://example.com/あ\n"`, when `md-lint --fix --rule gfm-lint a.md`, then `a.md` is unchanged, stdout is `a.md:1:5: warning: bare URL is a link only in GFM [gfm-lint]`, stderr is empty and exit code is 0.
+- AC-20 (FR-16): Given an empty `.md-lint.toml` and `a.md` = `"See https://example.com/a?b=1&amp;c=2 and https://example.com/a\\_b and https://example.com/a>b here\n"` (the second URL is `https://example.com/a\_b`), when `md-lint --fix --rule gfm-lint a.md`, then `a.md` is unchanged, stdout is the three lines `a.md:1:5: warning: bare URL is a link only in GFM [gfm-lint]`, `a.md:1:43: warning: bare URL is a link only in GFM [gfm-lint]` and `a.md:1:72: warning: bare URL is a link only in GFM [gfm-lint]`, stderr is empty and exit code is 0.
+- AC-21 (FR-15, FR-16): Given an empty `.md-lint.toml` and `a.md` = `"| a | b |\n|---|---|\n| https://example.com/a| x |\n\nSee https://example.com/*a* here.\n"`, when `md-lint --fix --rule gfm-lint a.md`, then `a.md` is `"| a | b |\n|---|---|\n| https://example.com/a| x |\n\nSee <https://example.com/>*a* here.\n"`, stdout is `a.md:3:3: warning: bare URL is a link only in GFM [gfm-lint]`, stderr is `md-lint: fixed a.md (1 fixes)` and exit code is 0.
 
 ## Out of Scope
 - Fixing any finding not listed in FR-2.

@@ -187,7 +187,7 @@ fn symbol_runs(text: &str, min: usize) -> Vec<(usize, char, usize)> {
 /// End tags, comments (and anything inside them) and declarations are skipped.
 ///
 /// Returns `(byte index of the tag's '<' in html, tag name in lower case)` in text order.
-fn start_tags(html: &str) -> Vec<(usize, String)> {
+pub(super) fn start_tags(html: &str) -> Vec<(usize, String)> {
     let names = HTML_ITEM.captures_iter(html).filter_map(|item| item.get(2));
     names
         .map(|name| (name.start() - 1, name.as_str().to_ascii_lowercase()))

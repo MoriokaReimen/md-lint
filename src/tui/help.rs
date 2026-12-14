@@ -28,6 +28,10 @@ const RULE_HELP: &[(&str, &str)] = &[
         "YAML or TOML frontmatter with syntax errors or missing keys.",
     ),
     (
+        "gfm-lint",
+        "GitHub Flavored Markdown mistakes: task list markers, strikethrough, bare URLs, filtered HTML tags and table delimiter rows.",
+    ),
+    (
         "heading-content-alignment",
         "Level-1 or level-2 sections with many paragraphs but no subheadings.",
     ),
@@ -277,6 +281,10 @@ mod tests {
         (
             "frontmatter",
             "YAML or TOML frontmatter with syntax errors or missing keys.",
+        ),
+        (
+            "gfm-lint",
+            "GitHub Flavored Markdown mistakes: task list markers, strikethrough, bare URLs, filtered HTML tags and table delimiter rows.",
         ),
         (
             "heading-content-alignment",

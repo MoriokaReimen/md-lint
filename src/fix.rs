@@ -2,27 +2,32 @@
 //! repair. Pure: text in, fixed text out. Reading and writing the files happens in
 //! [`crate::runner::fix_file`].
 
+use std::cell::OnceCell;
 use std::ops::Range;
 
 use crate::document::Document;
 use crate::finding::Finding;
+use crate::rules::gfm_lint;
 use crate::runner::{Settings, check_document};
 
-/// Fixes one file's text (spec `auto-fix` FR-2 to FR-8).
+/// Fixes one file's text (spec `auto-fix` FR-2 to FR-8, FR-13 to FR-16).
 ///
 /// Lints `text` once with the active rules of `settings` (already prepared with
-/// [`Settings::prepare`]) and repairs every finding of the three fixable kinds: a term
-/// variant (FR-3, FR-4), a run of blank lines (FR-5) and `#` characters not followed by a
-/// space (FR-6). Findings of rules that do not run are not fixed (FR-2), and a finding
+/// [`Settings::prepare`]) and repairs every finding of the six fixable kinds: a term
+/// variant (FR-3, FR-4), a run of blank lines (FR-5), `#` characters not followed by a
+/// space (FR-6), a malformed task list marker (FR-13), a task list marker not followed by
+/// a space (FR-14) and a bare URL (FR-15, FR-16). Findings of rules that do not run are not fixed (FR-2), and a finding
 /// that appears only in the fixed text is left alone (FR-7).
 ///
 /// Returns the fixed text and the number of fixes made. With zero fixes the text is
 /// returned unchanged, byte for byte (FR-8); the caller then does not write the file.
 pub fn fix_text(text: &str, settings: &Settings) -> (String, usize) {
     let doc = Document::new(0, "", text);
+    // The bare URLs of the file, found only when the first one is to be fixed.
+    let urls = OnceCell::new();
     let mut edits: Vec<Edit> = check_document(&doc, settings)
         .iter()
-        .filter_map(|finding| edit(&doc, settings, finding))
+        .filter_map(|finding| edit(&doc, settings, finding, &urls))
         .collect();
     // An insertion sorts before a replacement that starts at the same place.
     edits.sort_by_key(|(range, _)| (range.start, range.end));
@@ -45,8 +50,9 @@ pub fn fix_text(text: &str, settings: &Settings) -> (String, usize) {
 type Edit = (Range<usize>, String);
 
 /// The repair of `finding`, or `None` when it is not one of the fixable kinds (FR-2).
-/// The kind is read from the rule ID and the message the rule's spec defines.
-fn edit(doc: &Document, settings: &Settings, finding: &Finding) -> Option<Edit> {
+/// The kind is read from the rule ID and the message the rule's spec defines. `urls`
+/// caches the bare URLs of `doc`.
+fn edit(doc: &Document, settings: &Settings, finding: &Finding, urls: &Urls) -> Option<Edit> {
     let line = doc.line(finding.line);
     let column = line.char_indices().nth(finding.column.saturating_sub(1));
     let index = column.map_or(line.len(), |(index, _)| index);
@@ -56,8 +62,42 @@ fn edit(doc: &Document, settings: &Settings, finding: &Finding) -> Option<Edit> 
         "word-lint" => term_edit(&doc.text[at..], at, &finding.message),
         "markup-noise" => blank_edit(doc, settings, finding),
         "syntax-lint" => hash_edit(&doc.text[at..], at, &finding.message),
+        "gfm-lint" => gfm_edit(doc, at, &finding.message, urls),
         _ => None,
     }
+}
+
+/// The byte ranges of the bare URLs of a file ([`gfm_lint::bare_urls`]), found on first use.
+type Urls = OnceCell<Vec<Range<usize>>>;
+
+/// FR-13 to FR-16: the repair of the `gfm-lint` finding with `message` at offset `at`.
+fn gfm_edit(doc: &Document, at: usize, message: &str, urls: &Urls) -> Option<Edit> {
+    if message != gfm_lint::BARE_URL {
+        return marker_edit(&doc.text[at..], at, message);
+    }
+    let found = urls.get_or_init(|| gfm_lint::bare_urls(doc));
+    let url = found.iter().find(|url| url.start == at)?;
+    let text = &doc.text[url.clone()];
+    // FR-16: these characters do not survive unchanged inside `<` and `>`.
+    let safe = text.is_ascii() && !text.contains(['\\', '&', '>', '|']);
+    safe.then(|| (url.clone(), format!("<{text}>")))
+}
+
+/// FR-13, FR-14: the repair of the task list marker at offset `at`, where `rest` is the
+/// file from there on.
+fn marker_edit(rest: &str, at: usize, message: &str) -> Option<Edit> {
+    let quoted = |prefix, suffix| {
+        let marker: &str = message.strip_prefix(prefix)?;
+        marker.strip_suffix(suffix).filter(|m| rest.starts_with(m))
+    };
+    if let Some(marker) = quoted("malformed task list marker '", "'") {
+        let state = ['x', 'X'].into_iter().find(|&c| marker.contains(c));
+        let fixed = format!("[{}]", state.unwrap_or(' '));
+        return Some((at..at + marker.len(), fixed));
+    }
+    let marker = quoted("task list marker '", "' not followed by a space")?;
+    let end = at + marker.len();
+    Some((end..end, " ".to_string()))
 }
 
 /// FR-12: whether the run of non-whitespace characters around byte `index` of `line`
@@ -276,6 +316,132 @@ mod tests {
     #[test]
     fn fr_6_hashes_in_code_are_not_fixed() {
         assert_unchanged("", &["syntax-lint"], "```\n#Title\n```\n`#tag`\n");
+    }
+
+    #[test]
+    fn fr_13_replaces_a_malformed_task_list_marker() {
+        assert_fixed(
+            "",
+            &["gfm-lint"],
+            "- [] a\n- [ X ] b\n- [ x] c\n1. [  ] d\n",
+            "- [ ] a\n- [X] b\n- [x] c\n1. [ ] d\n",
+            4,
+        );
+    }
+
+    #[test]
+    fn fr_13_line_endings_and_well_formed_markers_stay() {
+        assert_fixed(
+            "",
+            &["gfm-lint"],
+            "- [ ] a\r\n- [x ]\r\n- [X] c",
+            "- [ ] a\r\n- [x]\r\n- [X] c",
+            1,
+        );
+    }
+
+    #[test]
+    fn fr_14_inserts_one_space_after_the_task_list_marker() {
+        assert_fixed(
+            "",
+            &["gfm-lint"],
+            "- [x]done\n- [ ]todo\n- [X]完了",
+            "- [x] done\n- [ ] todo\n- [X] 完了",
+            3,
+        );
+    }
+
+    #[test]
+    fn fr_15_wraps_a_bare_url_in_angle_brackets() {
+        assert_fixed(
+            "",
+            &["gfm-lint"],
+            "See https://example.com/a. And (https://example.com/b) too.\n",
+            "See <https://example.com/a>. And (<https://example.com/b>) too.\n",
+            2,
+        );
+        assert_fixed(
+            "",
+            &["gfm-lint"],
+            "日本語 http://example.com",
+            "日本語 <http://example.com>",
+            1,
+        );
+    }
+
+    #[test]
+    fn fr_15_the_url_ends_as_gfm_lint_fr_4_defines() {
+        for (text, expected) in [
+            // Trailing punctuation is not part of the URL.
+            (
+                "https://example.com/a?!.,:\n",
+                "<https://example.com/a>?!.,:\n",
+            ),
+            ("*https://example.com/a*\n", "*<https://example.com/a>*\n"),
+            (
+                "~~https://example.com/a~~\n",
+                "~~<https://example.com/a>~~\n",
+            ),
+            // A `)` stays while the parentheses of the URL are balanced.
+            (
+                "https://example.com/a_(b) x\r\n",
+                "<https://example.com/a_(b)> x\r\n",
+            ),
+            (
+                "(https://example.com/a_(b))\n",
+                "(<https://example.com/a_(b)>)\n",
+            ),
+            // A trailing entity reference is not part of the URL.
+            (
+                "https://example.com/a&amp; b\n",
+                "<https://example.com/a>&amp; b\n",
+            ),
+            // Inline markup ends the URL.
+            (
+                "See https://example.com/*a* here.\n",
+                "See <https://example.com/>*a* here.\n",
+            ),
+        ] {
+            assert_fixed("", &["gfm-lint"], text, expected, 1);
+        }
+    }
+
+    #[test]
+    fn fr_16_bare_url_with_a_non_ascii_character_is_not_fixed() {
+        assert_fixed(
+            "",
+            &["gfm-lint"],
+            "See https://example.com/あ and https://example.com/a\n",
+            "See https://example.com/あ and <https://example.com/a>\n",
+            1,
+        );
+    }
+
+    #[test]
+    fn fr_16_bare_url_with_a_character_unsafe_in_an_autolink_is_not_fixed() {
+        for text in [
+            "See https://example.com/a?b=1&amp;c=2 here\n",
+            "See https://example.com/a\\_b here\n",
+            "See https://example.com/a>b here\n",
+            "| a | b |\n|---|---|\n| https://example.com/a| x |\n",
+            "https://example.com/a?b=1&c=2\r\n",
+            // Not a bare URL: no domain is left after the trailing removal.
+            "https://a.__",
+        ] {
+            assert_unchanged("", &["gfm-lint"], text);
+        }
+    }
+
+    #[test]
+    fn fr_2_gfm_lint_findings_without_one_safe_repair_are_not_fixed() {
+        // Strikethrough, HTML tag and delimiter row findings stay; the marker is fixed.
+        assert_fixed(
+            "",
+            &["gfm-lint"],
+            "- [] a ~~ b <script>\n\n| a |\n| - - |\n",
+            "- [ ] a ~~ b <script>\n\n| a |\n| - - |\n",
+            1,
+        );
     }
 
     #[test]

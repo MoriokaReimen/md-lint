@@ -29,6 +29,7 @@ pub mod context_clarity;
 pub mod duplicate_section;
 pub mod freshness;
 pub mod frontmatter;
+pub mod gfm_lint;
 pub mod heading_content_alignment;
 pub mod heading_hierarchy;
 pub mod link_integrity;
@@ -149,6 +150,7 @@ pub fn all() -> &'static [&'static dyn Rule] {
         &duplicate_section::DuplicateSection,
         &freshness::Freshness,
         &frontmatter::Frontmatter,
+        &gfm_lint::GfmLint,
         &heading_content_alignment::HeadingContentAlignment,
         &heading_hierarchy::HeadingHierarchy,
         &link_integrity::LinkIntegrity,
@@ -180,13 +182,23 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(ids, sorted);
-        assert_eq!(ids.len(), 18);
+        assert_eq!(ids.len(), 19);
     }
 
     #[test]
     fn find_known_and_unknown() {
         assert_eq!(find("word-lint").map(|rule| rule.id()), Some("word-lint"));
         assert!(find("nope").is_none());
+    }
+
+    #[test]
+    fn gfm_lint_is_registered_between_frontmatter_and_heading_content_alignment() {
+        let ids: Vec<_> = all().iter().map(|rule| rule.id()).collect();
+        assert_eq!(
+            ids[5..8],
+            ["frontmatter", "gfm-lint", "heading-content-alignment"]
+        );
+        assert_eq!(find("gfm-lint").map(|rule| rule.id()), Some("gfm-lint"));
     }
 
     #[test]
