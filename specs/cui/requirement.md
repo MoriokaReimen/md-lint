@@ -21,7 +21,7 @@ This spec adds the commands that are not lint runs and states the exact usage er
   - `--fix` (spec [auto-fix](../auto-fix/requirement.md));
   - `--list-rules`, `--tui` and `--init`;
   - `-h, --help` and `-V, --version`.
-- FR-3: `-V` or `--version` prints `md-lint <version>` to stdout, where `<version>` is the `version` in `Cargo.toml`, and exits with code 0.
+- FR-3: `-V` or `--version` prints `md-lint <version string>` to stdout and exits with code 0. The version string holds the `version` in `Cargo.toml` and the git hash; spec [version-info](../version-info/requirement.md) FR-1 and FR-2 define it.
 - FR-4: `--list-rules` prints every rule ID to stdout, one per line, in byte-wise order, and exits with code 0 without linting. PATH arguments are not needed.
 - FR-5: In the `--list-rules` output, a rule whose configuration sets `enabled = false` is followed by ` (disabled)`.
 - FR-6: This FR applies when there is no PATH and none of `--list-rules`, `--tui`, `--init`, `--help` or `--version` is given. Then md-lint prints `md-lint: no input paths` and then the line `Usage: md-lint [OPTIONS] [PATH]...` to stderr and exits with code 2 (refines contract C-8).
@@ -35,7 +35,7 @@ This spec adds the commands that are not lint runs and states the exact usage er
   - stdout contains each of `--fix`, `--list-rules`, `--tui`, `-h, --help` and `-V, --version`;
   - exit code is 0.
 - AC-2 (FR-2): When `md-lint -h`, then stdout starts with `Usage: md-lint [OPTIONS] [PATH]...` and exit code is 0.
-- AC-3 (FR-3): Given `Cargo.toml` version `0.2.0`, when `md-lint --version`, then stdout is `md-lint 0.2.0` and exit code is 0.
+- AC-3 (FR-3): Given `Cargo.toml` version `0.2.0`, when `md-lint --version`, then stdout starts with `md-lint 0.2.0 (` and exit code is 0. Spec [version-info](../version-info/requirement.md) AC-1 checks the whole line.
 - AC-4 (FR-4): Given an empty directory, when `md-lint --list-rules`, then stdout is
   ```text
   acronym-definition

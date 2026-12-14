@@ -45,3 +45,4 @@ A feature spec overrides one of them only by saying so.
 * [Automatic fixing](auto-fix/requirement.md) - Option --fix edits the input files to repair the few findings that have exactly one safe repair, then reports the findings that are left.
 * [Default configuration file generation](init/requirement.md) - Option --init, or a finished lint run, writes the default .md-lint.toml when it does not exist yet.
 * [Lint targets in the configuration](target/requirement.md) - The configuration key target names the files and directories md-lint lints; the exclude key is gone.
+* [Version and git hash](version-info/requirement.md) - Show the version of md-lint together with the git commit it was built from, in the CLI and the TUI, so every release can be traced to its source.

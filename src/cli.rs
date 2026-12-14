@@ -25,7 +25,7 @@ const DEFAULT_CONFIG: &str = ".md-lint.toml";
 
 /// The command line of md-lint (spec `cui` FR-1).
 #[derive(Debug, Parser)]
-#[command(name = "md-lint", bin_name = "md-lint", version, about = None, long_about = None)]
+#[command(name = "md-lint", bin_name = "md-lint", version = crate::VERSION, about = None, long_about = None)]
 pub struct Args {
     /// Configuration file (default: .md-lint.toml in the current directory)
     #[arg(long, value_name = "FILE")]

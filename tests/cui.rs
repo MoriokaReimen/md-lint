@@ -59,8 +59,11 @@ fn ac_2_short_help() {
 #[test]
 fn ac_3_version() {
     let sandbox = Sandbox::new("cui_ac_3");
-    assert_eq!(sandbox.run(&["--version"]), out("md-lint 0.2.0\n", 0));
-    assert_eq!(sandbox.run(&["-V"]), out("md-lint 0.2.0\n", 0));
+    for flag in ["--version", "-V"] {
+        let run = sandbox.run(&[flag]);
+        assert!(run.stdout.starts_with("md-lint 0.2.0 ("), "{flag}: {run:?}");
+        assert_eq!(run.code, Some(0), "{flag}: {run:?}");
+    }
 }
 
 #[test]
