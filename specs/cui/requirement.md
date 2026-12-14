@@ -35,7 +35,7 @@ This spec adds the commands that are not lint runs and states the exact usage er
   - stdout contains each of `--fix`, `--list-rules`, `--tui`, `-h, --help` and `-V, --version`;
   - exit code is 0.
 - AC-2 (FR-2): When `md-lint -h`, then stdout starts with `Usage: md-lint [OPTIONS] [PATH]...` and exit code is 0.
-- AC-3 (FR-3): Given `Cargo.toml` version `0.2.0`, when `md-lint --version`, then stdout starts with `md-lint 0.2.0 (` and exit code is 0. Spec [version-info](../version-info/requirement.md) AC-1 checks the whole line.
+- AC-3 (FR-3): Given `Cargo.toml` version `0.3.0`, when `md-lint --version`, then stdout starts with `md-lint 0.3.0 (` and exit code is 0. Spec [version-info](../version-info/requirement.md) AC-1 checks the whole line.
 - AC-4 (FR-4): Given an empty directory, when `md-lint --list-rules`, then stdout is
   ```text
   acronym-definition

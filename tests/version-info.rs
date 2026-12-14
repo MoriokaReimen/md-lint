@@ -14,7 +14,7 @@ use common::Sandbox;
 fn ac_1_version_shows_cargo_version_and_hash() {
     let run = Sandbox::new("version_info_ac_1").run(&["--version"]);
     let shape =
-        regex::Regex::new(r"^md-lint 0\.2\.0 \(([0-9a-f]{7}(-dirty)?|unknown)\)\n$").unwrap();
+        regex::Regex::new(r"^md-lint 0\.3\.0 \(([0-9a-f]{7}(-dirty)?|unknown)\)\n$").unwrap();
     assert!(shape.is_match(&run.stdout), "{run:?}");
     assert_eq!(run.stderr, "", "{run:?}");
     assert_eq!(run.code, Some(0), "{run:?}");
@@ -32,7 +32,7 @@ fn ac_2_hash_equals_git_head() {
     let run = Sandbox::new("version_info_ac_2").run(&["--version"]);
     let hash = run
         .stdout
-        .strip_prefix("md-lint 0.2.0 (")
+        .strip_prefix("md-lint 0.3.0 (")
         .and_then(|rest| rest.strip_suffix(")\n"))
         .map(|hash| hash.trim_end_matches("-dirty"))
         .unwrap_or_else(|| panic!("{run:?}"));
