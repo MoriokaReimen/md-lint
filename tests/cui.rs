@@ -61,7 +61,7 @@ fn ac_3_version() {
     let sandbox = Sandbox::new("cui_ac_3");
     for flag in ["--version", "-V"] {
         let run = sandbox.run(&[flag]);
-        assert!(run.stdout.starts_with("md-lint 0.2.0 ("), "{flag}: {run:?}");
+        assert!(run.stdout.starts_with("md-lint 0.3.0 ("), "{flag}: {run:?}");
         assert_eq!(run.code, Some(0), "{flag}: {run:?}");
     }
 }
