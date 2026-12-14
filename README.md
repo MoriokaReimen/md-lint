@@ -43,7 +43,7 @@ Each `PATH` is a file or a directory. A file named on the command line is linted
 - `--rule <RULE-ID>`: Run only this rule. Repeat it to run more rules.
 - `--todo`: Also write the findings to `todo-<time>.md` (local time, e.g. `todo-20261213T102030.md`) as a task list. The default configuration excludes `todo-*.md` from linting.
 - `--todo-file <FILE>`: Write the task list to `FILE` instead of `todo-<time>.md`. Implies `--todo`.
-- `--fix`: Before linting, fix the input files in place: replace term variants with the preferred term, cut runs of blank lines down to `max_blank_lines`, and insert the missing space after `#`. Every other finding is reported as usual.
+- `--fix`: Before linting, fix the input files in place. It replaces term variants with the preferred term, cuts runs of blank lines down to `max_blank_lines`, and inserts the missing space after `#`. Every other finding is reported as usual.
 - `--list-rules`: Print every rule ID and exit. Rules disabled in the configuration are marked `(disabled)`.
 - `--tui`: Open the terminal user interface.
 - `--init`: Write the default configuration to `.md-lint.toml` (or the `--config` file) and exit. Never overwrites an existing file.
