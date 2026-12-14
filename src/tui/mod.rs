@@ -1331,6 +1331,36 @@ mod tests {
         press(app, KeyCode::Enter);
     }
 
+    // --- Version (spec version-info FR-3) ---
+
+    #[test]
+    fn version_info_ac_4_fr_3_version_right_of_tab_bar_in_every_tab() {
+        let tmp = Tmp::new("version_info_ac_4");
+        let mut app = tmp.app(&[]);
+        let version = format!("md-lint {}", crate::VERSION);
+        for key in ['1', '2', '3'] {
+            ch(&mut app, key);
+            let bar = tab_bar(&app);
+            assert!(bar.starts_with(TAB_BAR), "tab {key}: {bar:?}");
+            assert!(bar.ends_with(&version), "tab {key}: {bar:?}");
+            assert_eq!(bar.chars().count(), 80, "tab {key}: {bar:?}");
+        }
+    }
+
+    #[test]
+    fn version_info_ac_4_fr_3_unsaved_mark_stays_left_of_version() {
+        let tmp = Tmp::new("version_info_ac_4_unsaved");
+        let mut app = tmp.app(&[]);
+        ch(&mut app, '3');
+        press(&mut app, KeyCode::Char(' '));
+        let bar = tab_bar(&app);
+        assert!(bar.starts_with(&format!("{TAB_BAR} *")), "{bar:?}");
+        assert!(
+            bar.ends_with(&format!("md-lint {}", crate::VERSION)),
+            "{bar:?}"
+        );
+    }
+
     // --- Start (FR-1, FR-4 to FR-6) ---
 
     #[test]
@@ -3247,7 +3277,7 @@ mod tests {
         assert_shows(&app, "▾ [x] ./");
         assert_shows(&app, "[x] a.md");
         assert_shows(&app, "[ ] b.md");
-        assert!(tab_bar(&app).ends_with(" *"), "{:?}", tab_bar(&app));
+        assert!(unsaved(&app), "{:?}", tab_bar(&app));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -4028,7 +4058,7 @@ mod tests {
                 "      [x] c.md"
             ]
         );
-        assert!(tab_bar(&app).ends_with(" *"), "{:?}", tab_bar(&app));
+        assert!(unsaved(&app), "{:?}", tab_bar(&app));
         ctrl(&mut app, 's');
         assert_eq!(
             tmp.read(".md-lint.toml").as_deref(),

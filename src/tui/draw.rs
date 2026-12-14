@@ -52,7 +52,11 @@ pub(super) fn draw(app: &App, frame: &mut Frame) {
     let line = Constraint::Length(1);
     let [bar, body, hint, status] =
         Layout::vertical([line, Constraint::Min(0), line, line]).areas(area);
-    frame.render_widget(tab_bar(app), bar);
+    let version = format!("md-lint {}", crate::VERSION);
+    let width = Constraint::Length(version.chars().count() as u16);
+    let [tabs, version_area] = Layout::horizontal([Constraint::Min(0), width]).areas(bar);
+    frame.render_widget(tab_bar(app), tabs);
+    frame.render_widget(version, version_area);
     match app.tab {
         0 => lint_tab(app, frame, body),
         1 => dictionary_tab(app, frame, body),
