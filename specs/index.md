@@ -15,6 +15,8 @@ A feature spec overrides one of them only by saying so.
 
 ## Features
 
+### Lint rules
+
 * [Heading hierarchy](heading-hierarchy/requirement.md) - Report skipped heading levels, multiple level-1 headings and empty headings.
 * [Section size](section-size/requirement.md) - Report sections whose body is too long in estimated tokens or too short in lines to make a useful chunk.
 * [Markup noise](markup-noise/requirement.md) - Report markup that wastes tokens: blank-line runs, repeated symbols, HTML tags, large HTML comments and empty links or images.
@@ -30,11 +32,13 @@ A feature spec overrides one of them only by saying so.
 * [Freshness and metadata consistency](freshness/requirement.md) - Report documents whose updated or last_reviewed date is too old or in the future, and body dates or versions newer than the frontmatter says.
 * [Heading and content alignment](heading-content-alignment/requirement.md) - Report headings with no content and top-level sections of long prose with no subheadings.
 * [Secret and sensitive patterns](secret-pattern/requirement.md) - Report strings that look like secrets (API keys, tokens and private keys) or personal data (home paths, email addresses, phone numbers and private IP addresses).
-* [TODO list output](todo-output/requirement.md) - Write all findings of a run to a Markdown task list (todo-<time>.md) grouped by file.
 * [Sentence length](sentence-lint/requirement.md) - Report sentences that are too long to read, counted in characters for Japanese and in words for English.
 * [CommonMark syntax](syntax-lint/requirement.md) - Parse Markdown strictly by CommonMark 0.31.2 and report constructs that CommonMark reads differently from what the writer most likely meant.
-* [GFM syntax](gfm-lint/requirement.md) - Report GitHub Flavored Markdown constructs that GFM reads differently from what the writer most likely meant, in task lists, strikethrough, autolinks, raw HTML and tables.
+* [GFM syntax](gfm-lint/requirement.md) - Report GitHub Flavored Markdown constructs in task lists, strikethrough, autolinks, raw HTML and tables that GFM reads differently from what the writer most likely meant.
 * [Terminology consistency](word-lint/requirement.md) - Report words written in a variant spelling instead of the preferred term defined in the dictionary of the configuration file.
+### Tool behavior
+
+* [TODO list output](todo-output/requirement.md) - Write all findings of a run to a Markdown task list (`todo-<time>.md`) grouped by file.
 * [Command-line interface](cui/requirement.md) - Parse command-line arguments and provide help, version, rule listing and the switch into TUI mode.
 * [Dictionary in the configuration file](config-dictionary/requirement.md) - Keep the dictionary terms and acronyms in the configuration file, and ship a preset dictionary of at least 3000 terms.
 * [Terminal user interface](tui/requirement.md) - Interactive terminal mode for editing the configuration and its dictionary, choosing the files and directories to lint and running lint on the edited settings.
