@@ -1773,6 +1773,41 @@ mod tests {
         assert_shows(&app, "No options.");
     }
 
+    // --- Spec gfm-lint: the rule in the Config tab (gfm-lint FR-7) ---
+
+    /// The body of the configuration saved by gfm-lint AC-16.
+    const GFM_LINT_DISABLED: &str = "# GitHub Flavored Markdown mistakes: task list markers, strikethrough, bare URLs, filtered HTML tags and table delimiter rows.\n[rules.gfm-lint]\n# Whether the rule runs (true or false).\nenabled = false\n";
+
+    /// Sends `3` and then `Down` six times (gfm-lint AC-15, AC-16).
+    fn gfm_lint_row(app: &mut App) {
+        ch(app, '3');
+        (0..6).for_each(|_| press(app, KeyCode::Down));
+    }
+
+    #[test]
+    fn gfm_lint_ac_15_fr_7_rule_row_without_options_and_toggle() {
+        let tmp = Tmp::new("gfm_lint_ac_15");
+        let mut app = tmp.app(&[]);
+        gfm_lint_row(&mut app);
+        assert_shows(&app, "[x] gfm-lint  default");
+        assert_shows(&app, "No options.");
+        press(&mut app, KeyCode::Char(' '));
+        assert_shows(&app, "[ ] gfm-lint  default");
+    }
+
+    #[test]
+    fn gfm_lint_ac_16_fr_7_save_writes_the_disabled_rule() {
+        let tmp = Tmp::new("gfm_lint_ac_16");
+        let mut app = tmp.empty_app(&[]);
+        gfm_lint_row(&mut app);
+        press(&mut app, KeyCode::Char(' '));
+        ctrl(&mut app, 's');
+        assert_eq!(
+            tmp.read(".md-lint.toml").as_deref(),
+            Some(config_text(GFM_LINT_DISABLED).as_str())
+        );
+    }
+
     // --- Dictionary tab (FR-22 to FR-26) ---
 
     #[test]
@@ -2236,7 +2271,7 @@ mod tests {
         ch(&mut app, 'g');
         assert_selected(&app, "[x] acronym-definition  default");
         ctrl(&mut app, 'd');
-        assert_selected(&app, "[x] paragraph-nesting  default");
+        assert_selected(&app, "[x] markup-noise  default");
         ctrl(&mut app, 'u');
         assert_selected(&app, "[x] acronym-definition  default");
     }

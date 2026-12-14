@@ -62,7 +62,7 @@ Every finding has severity `warning`.
 - AC-11 (FR-7): Given `a.md` = `"[a](my file.md) and [b](<my file.md>)\n"`, when `md-lint --rule syntax-lint a.md`, then stdout is `a.md:1:1: warning: not a link: destination contains a space [syntax-lint]` and exit code is 0.
 
 ## Out of Scope
-- GFM and other extensions (tables, task lists, strikethrough, autolinks without `<>`); only CommonMark 0.31.2 is checked.
+- GFM and other extensions (tables, task lists, strikethrough, autolinks without `<>`); only CommonMark 0.31.2 is checked (GFM: rule `gfm-lint`).
 - Rejecting a document as invalid: every input is valid CommonMark.
 - Style rules (heading style, list marker style, line length).
 - Code fences and tables (rule `code-table-integrity`) and links to missing files (rule `link-integrity`).

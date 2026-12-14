@@ -4,7 +4,7 @@ mod common;
 
 use common::{Run, Sandbox, out};
 
-const RULES: &str = "acronym-definition\ncode-table-integrity\ncontext-clarity\nduplicate-section\nfreshness\nfrontmatter\nheading-content-alignment\nheading-hierarchy\nlink-integrity\nmarkup-noise\nparagraph-nesting\nredundant-expression\nsecret-pattern\nsection-size\nsentence-complexity\nsentence-lint\nsyntax-lint\nword-lint\n";
+const RULES: &str = "acronym-definition\ncode-table-integrity\ncontext-clarity\nduplicate-section\nfreshness\nfrontmatter\ngfm-lint\nheading-content-alignment\nheading-hierarchy\nlink-integrity\nmarkup-noise\nparagraph-nesting\nredundant-expression\nsecret-pattern\nsection-size\nsentence-complexity\nsentence-lint\nsyntax-lint\nword-lint\n";
 
 fn err(stderr: &str) -> Run {
     Run {

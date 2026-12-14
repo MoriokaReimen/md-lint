@@ -28,19 +28,12 @@ impl Rule for CodeTableIntegrity {
 
     fn check(&self, doc: &Document, config: &RuleConfig) -> Vec<Finding> {
         let mut findings = Vec::new();
-        // Choice: "code blocks" in FR-3 includes indented code blocks.
-        let mut in_code = vec![false; doc.line_count() + 2];
         for (index, (event, range)) in doc.events.iter().enumerate() {
-            let Event::Start(Tag::CodeBlock(kind)) = event else {
-                continue;
-            };
-            let last = doc.position(range.end.max(range.start + 1) - 1).0;
-            in_code[doc.position(range.start).0..=last].fill(true);
-            if let CodeBlockKind::Fenced(info) = kind {
+            if let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = event {
                 check_fence(doc, index, range, info, &mut findings);
             }
         }
-        check_tables(doc, &in_code, config.limit("max_empty_run"), &mut findings);
+        check_tables(doc, config.limit("max_empty_run"), &mut findings);
         findings
     }
 }
@@ -73,10 +66,13 @@ fn check_fence(
     }
 }
 
-/// Scans the body lines outside code blocks (`in_code[line]`) for candidate tables (FR-3) and
-/// reports FR-5 to FR-7 with the FR-7 limit `max_empty_run`.
-fn check_tables(doc: &Document, in_code: &[bool], max_empty_run: usize, out: &mut Vec<Finding>) {
+/// The candidate tables of the body (FR-3), in file order, each as the 1-based lines from
+/// its header row up to, but not including, the line after its last row. The delimiter row
+/// is the second line of the range. Lines inside code blocks are never part of a table.
+pub(super) fn candidate_tables(doc: &Document) -> Vec<Range<usize>> {
+    let in_code = code_lines(doc);
     let is_row = |line: usize| !in_code[line] && has_unescaped_pipe(doc.line(line));
+    let mut tables = Vec::new();
     let mut line = doc.body_first_line();
     while line < doc.line_count() {
         let header = line;
@@ -84,13 +80,42 @@ fn check_tables(doc: &Document, in_code: &[bool], max_empty_run: usize, out: &mu
         if !is_row(header) || in_code[line] || !is_delimiter_row(doc.line(line)) {
             continue;
         }
-        let columns = split_cells(doc.line(header)).len();
-        check_row(doc, header, None, max_empty_run, out);
-        check_row(doc, line, Some(("delimiter row cell", columns)), 0, out);
         line += 1;
         while line <= doc.line_count() && is_row(line) {
-            check_row(doc, line, Some(("cell", columns)), max_empty_run, out);
             line += 1;
+        }
+        tables.push(header..line);
+    }
+    tables
+}
+
+/// Whether each 1-based line (the index) is inside a code block.
+fn code_lines(doc: &Document) -> Vec<bool> {
+    // Choice: "code blocks" in FR-3 includes indented code blocks.
+    let mut in_code = vec![false; doc.line_count() + 2];
+    for (event, range) in &doc.events {
+        if matches!(event, Event::Start(Tag::CodeBlock(_))) {
+            let last = doc.position(range.end.max(range.start + 1) - 1).0;
+            in_code[doc.position(range.start).0..=last].fill(true);
+        }
+    }
+    in_code
+}
+
+/// Reports FR-5 to FR-7 for every candidate table, with the FR-7 limit `max_empty_run`.
+fn check_tables(doc: &Document, max_empty_run: usize, out: &mut Vec<Finding>) {
+    for table in candidate_tables(doc) {
+        let columns = split_cells(doc.line(table.start)).len();
+        check_row(doc, table.start, None, max_empty_run, out);
+        check_row(
+            doc,
+            table.start + 1,
+            Some(("delimiter row cell", columns)),
+            0,
+            out,
+        );
+        for line in table.start + 2..table.end {
+            check_row(doc, line, Some(("cell", columns)), max_empty_run, out);
         }
     }
 }
@@ -144,7 +169,7 @@ fn has_unescaped_pipe(line: &str) -> bool {
 /// pipe) are dropped. Spaces around the row are ignored, so an indented row counts the same
 /// as an unindented one. The cells are returned untrimmed, in order; the cell count of the
 /// row is the length of the result.
-fn split_cells(row: &str) -> Vec<&str> {
+pub(super) fn split_cells(row: &str) -> Vec<&str> {
     let row = row.trim_matches(' ');
     let mut cells = Vec::new();
     let mut start = 0;

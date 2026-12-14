@@ -3,7 +3,7 @@ type: Requirement
 title: Command-line interface
 description: Parse command-line arguments and provide help, version, rule listing and the switch into TUI mode.
 status: draft
-generated: { by: claude-code/claude-fable-5-2, at: "2026-12-13T14:21:55Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-14T08:21:27Z" }
 ---
 
 # Command-line interface
@@ -44,6 +44,7 @@ This spec adds the commands that are not lint runs and states the exact usage er
   duplicate-section
   freshness
   frontmatter
+  gfm-lint
   heading-content-alignment
   heading-hierarchy
   link-integrity

@@ -33,6 +33,7 @@ A feature spec overrides one of them only by saying so.
 * [TODO list output](todo-output/requirement.md) - Write all findings of a run to a Markdown task list (todo-<time>.md) grouped by file.
 * [Sentence length](sentence-lint/requirement.md) - Report sentences that are too long to read, counted in characters for Japanese and in words for English.
 * [CommonMark syntax](syntax-lint/requirement.md) - Parse Markdown strictly by CommonMark 0.31.2 and report constructs that CommonMark reads differently from what the writer most likely meant.
+* [GFM syntax](gfm-lint/requirement.md) - Report GitHub Flavored Markdown constructs that GFM reads differently from what the writer most likely meant, in task lists, strikethrough, autolinks, raw HTML and tables.
 * [Terminology consistency](word-lint/requirement.md) - Report words written in a variant spelling instead of the preferred term defined in the dictionary of the configuration file.
 * [Command-line interface](cui/requirement.md) - Parse command-line arguments and provide help, version, rule listing and the switch into TUI mode.
 * [Dictionary in the configuration file](config-dictionary/requirement.md) - Keep the dictionary terms and acronyms in the configuration file, and ship a preset dictionary of at least 3000 terms.

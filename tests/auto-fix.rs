@@ -261,6 +261,79 @@ fn ac_16_variant_inside_a_url_or_an_email_address_is_reported_not_fixed() {
 }
 
 #[test]
+fn ac_17_fixes_task_list_markers() {
+    let text = "- [] a\n- [ X ] b\n- [ x] c\n- [x]d\n";
+    let sandbox = sandbox("auto_fix_ac_17", "", text);
+    let result = sandbox.run(&["--fix", "--rule", "gfm-lint", "a.md"]);
+    assert_eq!(result, run("", "md-lint: fixed a.md (4 fixes)\n", 0));
+    assert_eq!(a_md(&sandbox), "- [ ] a\n- [X] b\n- [x] c\n- [x] d\n");
+}
+
+#[test]
+fn ac_18_wraps_bare_urls_in_angle_brackets() {
+    let text = "See https://example.com/a. And (https://example.com/b) too.\n";
+    let sandbox = sandbox("auto_fix_ac_18", "", text);
+    let result = sandbox.run(&["--fix", "--rule", "gfm-lint", "a.md"]);
+    assert_eq!(result, run("", "md-lint: fixed a.md (2 fixes)\n", 0));
+    assert_eq!(
+        a_md(&sandbox),
+        "See <https://example.com/a>. And (<https://example.com/b>) too.\n"
+    );
+}
+
+#[test]
+fn ac_19_bare_url_with_a_non_ascii_character_is_reported_not_fixed() {
+    let text = "See https://example.com/あ\n";
+    let sandbox = sandbox("auto_fix_ac_19", "", text);
+    let result = sandbox.run(&["--fix", "--rule", "gfm-lint", "a.md"]);
+    assert_eq!(
+        result,
+        out(
+            "a.md:1:5: warning: bare URL is a link only in GFM [gfm-lint]\n",
+            0
+        )
+    );
+    assert_eq!(a_md(&sandbox), text);
+}
+
+#[test]
+fn ac_20_bare_url_with_a_reference_an_escape_or_a_greater_than_is_reported_not_fixed() {
+    let text = "See https://example.com/a?b=1&amp;c=2 and https://example.com/a\\_b and https://example.com/a>b here\n";
+    let sandbox = sandbox("auto_fix_ac_20", "", text);
+    let result = sandbox.run(&["--fix", "--rule", "gfm-lint", "a.md"]);
+    assert_eq!(
+        result,
+        out(
+            "a.md:1:5: warning: bare URL is a link only in GFM [gfm-lint]\n\
+             a.md:1:43: warning: bare URL is a link only in GFM [gfm-lint]\n\
+             a.md:1:72: warning: bare URL is a link only in GFM [gfm-lint]\n",
+            0
+        )
+    );
+    assert_eq!(a_md(&sandbox), text);
+}
+
+#[test]
+fn ac_21_bare_url_with_a_pipe_is_not_fixed_and_markup_ends_a_fixed_url() {
+    let text =
+        "| a | b |\n|---|---|\n| https://example.com/a| x |\n\nSee https://example.com/*a* here.\n";
+    let sandbox = sandbox("auto_fix_ac_21", "", text);
+    let result = sandbox.run(&["--fix", "--rule", "gfm-lint", "a.md"]);
+    assert_eq!(
+        result,
+        run(
+            "a.md:3:3: warning: bare URL is a link only in GFM [gfm-lint]\n",
+            "md-lint: fixed a.md (1 fixes)\n",
+            0
+        )
+    );
+    assert_eq!(
+        a_md(&sandbox),
+        "| a | b |\n|---|---|\n| https://example.com/a| x |\n\nSee <https://example.com/>*a* here.\n"
+    );
+}
+
+#[test]
 fn ac_15_fix_with_list_rules_changes_no_file() {
     let sandbox = sandbox("auto_fix_ac_15_list", TERMS, USE_GITHUB);
     let result = sandbox.run(&["--fix", "--list-rules", "a.md"]);

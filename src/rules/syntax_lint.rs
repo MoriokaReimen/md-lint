@@ -33,7 +33,7 @@ static INLINE_LINK: LazyLock<Regex> =
     LazyLock::new(|| regex(r"\[[^\[\]\x00]*\]\(([^<()\x00][^()\x00]*)\)"));
 
 /// Mask byte of inline markup (delimiters, code spans, inline HTML, escapes, entities).
-const MARKUP: u8 = 1;
+pub(super) const MARKUP: u8 = 1;
 
 /// The `syntax-lint` rule: reports constructs that CommonMark reads differently from what
 /// the writer most likely meant (FR-2 to FR-7). Every finding is a warning.
@@ -48,7 +48,7 @@ impl Rule for SyntaxLint {
         let mut found: Vec<(usize, String)> = Vec::new();
         paragraph_lines(doc, &mut found);
         setext_dashes(doc, &mut found);
-        literal_findings(doc, &literal_mask(doc), &mut found);
+        literal_findings(doc, &literal_mask(doc, &doc.events), &mut found);
         found.sort();
         found
             .into_iter()
@@ -153,12 +153,13 @@ fn setext_dashes(doc: &Document, found: &mut Vec<(usize, String)>) {
 /// A copy of the file text that keeps only prose text the parser left literal: text
 /// events outside code blocks whose text equals their source, and soft breaks. Inline
 /// markup (delimiters, code spans, inline HTML, `\` escapes, entities) is [`MARKUP`] and
-/// everything else is 0. Byte offsets equal file offsets.
-fn literal_mask(doc: &Document) -> String {
+/// everything else is 0. Byte offsets equal file offsets. `events` are events of `doc` with
+/// file offsets: its own, or those of another parse of its body (rule `gfm-lint`).
+pub(super) fn literal_mask(doc: &Document, events: &[(Event<'_>, Range<usize>)]) -> String {
     let mut mask = vec![0u8; doc.text.len()];
     let mut hidden = false;
     let mut text_end = 0;
-    for (event, range) in &doc.events {
+    for (event, range) in events {
         hidden = hides_text(event, hidden);
         match event {
             Event::SoftBreak => keep(&mut mask, doc, range),
@@ -180,7 +181,7 @@ fn literal_mask(doc: &Document) -> String {
 
 /// Whether text events after `event` are not prose: inside a code block, or inside an
 /// autolink, whose text is its destination (contract C-30). `hidden` is the state before.
-fn hides_text(event: &Event<'_>, hidden: bool) -> bool {
+pub(super) fn hides_text(event: &Event<'_>, hidden: bool) -> bool {
     match event {
         Event::Start(Tag::CodeBlock(_)) => true,
         Event::Start(Tag::Link { link_type, .. }) => {

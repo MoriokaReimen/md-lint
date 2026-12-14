@@ -3,7 +3,7 @@ type: Requirement
 title: Terminal user interface
 description: Interactive terminal mode for editing the configuration and its dictionary, choosing the files and directories to lint and running lint on the edited settings.
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: "2026-12-14T00:00:00Z" }
+generated: { by: claude-code/claude-fable-5-2, at: "2026-12-14T08:21:27Z" }
 ---
 
 # Terminal user interface
@@ -156,6 +156,7 @@ These keys work when no text input, prompt or popup is open, in addition to the 
 - `duplicate-section`: Sections that are almost the same as an earlier section, in any input file.
 - `freshness`: Documents whose frontmatter date (updated, last_reviewed or version) is too old.
 - `frontmatter`: YAML or TOML frontmatter with syntax errors or missing keys.
+- `gfm-lint`: GitHub Flavored Markdown mistakes: task list markers, strikethrough, bare URLs, filtered HTML tags and table delimiter rows.
 - `heading-content-alignment`: Level-1 or level-2 sections with many paragraphs but no subheadings.
 - `heading-hierarchy`: Skipped heading levels, such as # followed by ###.
 - `link-integrity`: Links to files or anchors that do not exist.
@@ -274,7 +275,7 @@ In the acceptance criteria, `<config header>` stands for the text of FR-70 inclu
 
 ### Fixing files
 - FR-88: In the Lint tab, `F` opens the prompt `Fix files in place? (y/n)` (FR-50). `n` and `Esc` close it without changing a file.
-- FR-89: In that prompt, `y` fixes the files that `r` would lint (FR-81, FR-83) as spec [auto-fix](../auto-fix/requirement.md) FR-2 to FR-8 define, with the configuration as currently edited, and then starts a run (FR-28).
+- FR-89: In that prompt, `y` fixes the files that `r` would lint (FR-81, FR-83) as spec [auto-fix](../auto-fix/requirement.md) FR-2 to FR-8 and FR-13 to FR-16 define, with the configuration as currently edited, and then starts a run (FR-28).
 - FR-90: After the fixes the status line shows `fixed <n> files`, where `<n>` is the number of files written. When a file cannot be written, it shows `cannot fix <path>: <reason>` for the first such file instead, with `<reason>` as in FR-35; the other files are still fixed.
 
 ## Acceptance Criteria
@@ -357,7 +358,7 @@ The TUI is tested with its state driven by key events and rendered to a `ratatui
   - After `k`, the selected row is `[x] acronym-definition  default`.
   - After `G`, the selected row is `[x] word-lint  default`.
   - After `g`, the selected row is `[x] acronym-definition  default`.
-  - After `Ctrl+D`, the selected row is `[x] paragraph-nesting  default`.
+  - After `Ctrl+D`, the selected row is `[x] markup-noise  default`.
   - After `Ctrl+U`, the selected row is `[x] acronym-definition  default`.
 - AC-24 (FR-39, FR-40, FR-45):
   - Given no `.md-lint.toml`, the user presses `3`, selects `section-size` and presses `l`.
