@@ -9,7 +9,7 @@ use crate::config::{Config, RuleConfig};
 use crate::document::Document;
 use crate::finding::{self, Finding};
 use crate::fix::fix_text;
-use crate::rules::{self, Rule};
+use crate::rules::{self, Rule, Summary};
 
 /// What a run lints with: the configuration and the `--rule` selection.
 #[derive(Clone, Default)]
@@ -109,12 +109,30 @@ pub fn check_document(doc: &Document, settings: &Settings) -> Vec<Finding> {
     findings
 }
 
-/// Runs every active multi-file rule on all documents of the run (contract C-37).
-pub fn check_documents(docs: &[Document], settings: &Settings) -> Vec<Finding> {
+/// What the active multi-file rules keep of `doc` (contract C-37): its index and path,
+/// filled by [`Rule::summarize`] of every active rule. `None` when no active rule has
+/// [`Rule::uses_all`], so that nothing of the file is kept. Pure.
+pub fn summarize(doc: &Document, settings: &Settings) -> Option<Summary> {
+    let active = settings.active();
+    if !active.iter().any(|rule| rule.uses_all()) {
+        return None;
+    }
+    let mut summary = Summary::new(doc.index, &doc.path);
+    for rule in active {
+        if let Some(config) = settings.rule_config(rule) {
+            rule.summarize(doc, config, &mut summary);
+        }
+    }
+    Some(summary)
+}
+
+/// Runs every active multi-file rule on the summaries of all files of the run
+/// (contract C-37). `summaries` is in lint order with `summaries[i].index == i`.
+pub fn check_summaries(summaries: &[Summary], settings: &Settings) -> Vec<Finding> {
     let mut findings = Vec::new();
     for rule in settings.active() {
         if let Some(config) = settings.rule_config(rule) {
-            findings.extend(stamp(rule.check_all(docs, config), rule, config));
+            findings.extend(stamp(rule.check_all(summaries, config), rule, config));
         }
     }
     findings
@@ -234,7 +252,8 @@ fn linted(target: &Result<String, String>, config: &Config) -> bool {
     target.as_ref().map_or(true, |path| config.selects(path))
 }
 
-/// Reads and lints one target. At most as many targets as the semaphore has permits are
+/// Reads and lints one target, and returns its summary (see [`summarize`]) and per-file
+/// findings; the document itself is dropped. At most as many targets as the semaphore has permits are
 /// in progress at once (contract C-36).
 async fn lint_target(
     base: PathBuf,
@@ -242,7 +261,7 @@ async fn lint_target(
     target: Result<String, String>,
     settings: Arc<Settings>,
     permits: Arc<Semaphore>,
-) -> Result<(Document, Vec<Finding>), String> {
+) -> Result<(Option<Summary>, Vec<Finding>), String> {
     let path = target?;
     // The semaphore is never closed, so acquiring only fails if that invariant breaks.
     let _permit = permits
@@ -256,8 +275,7 @@ async fn lint_target(
     let shown = path.clone();
     let task = tokio::task::spawn_blocking(move || {
         let doc = Document::new(index, &shown, &text);
-        let findings = check_document(&doc, &settings);
-        (doc, findings)
+        (summarize(&doc, &settings), check_document(&doc, &settings))
     });
     task.await.map_err(|error| format!("{path}: {error}"))
 }
@@ -298,25 +316,25 @@ pub async fn lint_in(
         })
         .collect();
     let mut outcome = Outcome::default();
-    let mut docs = Vec::new();
+    let mut summaries = Vec::new();
     for task in tasks {
         match task.await {
-            Ok(Ok((mut doc, mut findings))) => {
-                // Number the documents by their place among the readable files, so that
-                // `docs[doc.index]` holds in `check_all`. The order stays contract C-7.
-                doc.index = docs.len();
-                findings
-                    .iter_mut()
-                    .for_each(|finding| finding.file = doc.index);
+            Ok(Ok((summary, mut findings))) => {
+                // Number the files by their place among the readable files, so that
+                // `summaries[i].index == i` holds in `check_all`. The order stays contract C-7.
+                let index = outcome.files;
+                outcome.files += 1;
+                findings.iter_mut().for_each(|finding| finding.file = index);
                 outcome.findings.extend(findings);
-                docs.push(doc);
+                summaries.extend(summary.map(|summary| Summary { index, ..summary }));
             }
             Ok(Err(message)) => outcome.errors.push(message),
             Err(error) => outcome.errors.push(error.to_string()),
         }
     }
-    outcome.files = docs.len();
-    outcome.findings.extend(check_documents(&docs, &settings));
+    outcome
+        .findings
+        .extend(check_summaries(&summaries, &settings));
     finding::sort(&mut outcome.findings);
     outcome
 }
@@ -379,6 +397,87 @@ mod tests {
         );
         config.severity = Some(Severity::Error);
         assert_eq!(stamp(found, rule, &config)[0].severity, Severity::Error);
+    }
+
+    /// The default settings with `--rule <id>` for every ID of `only`.
+    fn only(only: &[&str]) -> Settings {
+        Settings {
+            only: only.iter().map(|id| id.to_string()).collect(),
+            ..Settings::default()
+        }
+    }
+
+    /// A file with one heading, one link and a section body of 120 characters.
+    fn summarized() -> Document {
+        let text = format!("# A\n\n[x](#nope)\n\n{}\n", "x".repeat(120));
+        Document::new(4, "docs/a.md", &text)
+    }
+
+    #[test]
+    fn c_37_summarize_is_none_without_a_multi_file_rule() {
+        let settings = only(&["heading-hierarchy"]);
+        assert!(summarize(&summarized(), &settings).is_none());
+        let settings = only(&["heading-hierarchy", "word-lint"]);
+        assert!(summarize(&summarized(), &settings).is_none());
+    }
+
+    #[test]
+    fn c_37_summarize_is_none_when_the_multi_file_rules_are_disabled() {
+        let text = "[rules.duplicate-section]\nenabled = false\n\
+                    [rules.link-integrity]\nenabled = false\n";
+        let settings = Settings {
+            config: Config::parse(text).unwrap(),
+            only: Vec::new(),
+        };
+        assert!(summarize(&summarized(), &settings).is_none());
+    }
+
+    #[test]
+    fn c_37_summarize_with_the_default_settings_fills_every_part() {
+        let summary = summarize(&summarized(), &Settings::default()).unwrap();
+        assert_eq!((summary.index, summary.path.as_str()), (4, "docs/a.md"));
+        assert_eq!(summary.slugs.iter().collect::<Vec<_>>(), ["a"]);
+        assert_eq!(summary.links, [(3, 1, "#nope".to_string())]);
+        assert_eq!(summary.sections.len(), 1);
+        assert_eq!(summary.sections[0].0, 1);
+    }
+
+    #[test]
+    fn c_11_c_37_summarize_runs_only_the_active_rules() {
+        let settings = only(&["duplicate-section"]);
+        let summary = summarize(&summarized(), &settings).unwrap();
+        assert_eq!((summary.index, summary.path.as_str()), (4, "docs/a.md"));
+        assert_eq!(summary.sections.len(), 1);
+        assert!(summary.slugs.is_empty());
+        assert!(summary.links.is_empty());
+
+        let settings = only(&["link-integrity"]);
+        let summary = summarize(&summarized(), &settings).unwrap();
+        assert_eq!(summary.links.len(), 1);
+        assert!(summary.sections.is_empty());
+    }
+
+    #[test]
+    fn c_37_check_summaries_gives_the_multi_file_findings() {
+        let settings = only(&["link-integrity"]);
+        let doc = Document::new(0, "a.md", "# A\n\n[x](#nope)\n");
+        let summaries = [summarize(&doc, &settings).unwrap()];
+        let mut expected = doc.finding(3, 1, Severity::Error, "anchor not found: #nope");
+        expected.rule = "link-integrity";
+        assert_eq!(check_summaries(&summaries, &settings), [expected]);
+        assert_eq!(check_summaries(&[], &settings), []);
+    }
+
+    #[test]
+    fn c_13_summary_finding_equals_document_finding() {
+        let doc = Document::new(7, "docs/a.md", "x\n");
+        let summary = rules::Summary::new(7, "docs/a.md");
+        for (line, column, severity) in [(1, 1, Severity::Warning), (12, 34, Severity::Error)] {
+            assert_eq!(
+                summary.finding(line, column, severity, "m".to_string()),
+                doc.finding(line, column, severity, "m")
+            );
+        }
     }
 
     #[test]
